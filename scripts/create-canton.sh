@@ -6,7 +6,7 @@
 #
 # 1. git clones Canton on the host into workspace/canton-<branch> (skipped if it exists)
 # 2. creates sbx sandbox 'canton-<branch>' in --clone mode from that checkout, on branch <branch>
-# 3. installs cantonik's CLAUDE.md + agents + skills into the sandbox's ~/.claude
+# 3. makes sure the nix daemon runs (scripts/ensure-nix-daemon.sh), installs cantonik's CLAUDE.md + agents + skills into the sandbox's ~/.claude
 # 4. attaches (sbx run)
 #
 # Env overrides:
@@ -39,6 +39,7 @@ command -v git >/dev/null 2>&1 || { echo "create-canton: 'git' not found." >&2; 
 
 if sbx ls 2>/dev/null | awk 'NR>1 {print $1}' | grep -qxF "$SANDBOX"; then
   log "sandbox '$SANDBOX' exists — refreshing agent files and resuming"
+  "$BASE_DIR/scripts/ensure-nix-daemon.sh" "$SANDBOX" || log "WARN: nix daemon not confirmed running"
   "$BASE_DIR/scripts/push-agent-files.sh" --force "$SANDBOX" || log "WARN: agent file sync failed (is the sandbox running?)"
   exec sbx run --name "$SANDBOX"
 fi
@@ -68,6 +69,7 @@ sbx exec "$SANDBOX" git -C "$CLONE_DIR" checkout "$BRANCH" 2>/dev/null \
   || sbx exec "$SANDBOX" git -C "$CLONE_DIR" checkout -b "$BRANCH" \
   || log "WARN: couldn't create '$BRANCH' — run 'git checkout -b $BRANCH' once attached"
 
+"$BASE_DIR/scripts/ensure-nix-daemon.sh" "$SANDBOX" || log "WARN: nix daemon not confirmed running — builds fail until it is (scripts/ensure-nix-daemon.sh $SANDBOX)"
 "$BASE_DIR/scripts/push-agent-files.sh" --force "$SANDBOX"
 
 log "attaching… pull commits to the host with: git -C $CLONE_DIR fetch sandbox-$SANDBOX"
