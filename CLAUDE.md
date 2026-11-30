@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Early-stage. Implemented: `scripts/create-canton.sh`, `scripts/sync-agent-files.sh`, `scripts/build-template.sh` and the shared agent files. Not yet written: pull/sync-back scripts (sandbox -> host for code, sandbox -> repo for edited agent files). Treat "Planned design" as intent, not existing code.
+Early-stage. Implemented: `scripts/create-canton.sh`, `scripts/sync-agent-files.sh`, `scripts/build-template.sh`, `scripts/pull-from-sandbox.sh` and the shared agent files. Not yet written: sync-back of agent files edited inside a sandbox into this repo. Treat "Planned design" as intent, not existing code.
 
 ## Purpose
 
@@ -49,5 +49,7 @@ Run on the host (need `sbx`, and the `canton-ready` template loaded — see Temp
 
 - `scripts/create-canton.sh <branch>` — clones Canton to `workspace/canton-<branch>`, creates/resumes sandbox `canton-<branch>` (`sbx create --clone`), checks out `<branch>` inside it, installs agent files, attaches. Env: `CANTON_REPO_URL` (closed-source repo), `TEMPLATE`, `WORKSPACE`, `GIT_USER_NAME`/`GIT_USER_EMAIL`.
 - `scripts/sync-agent-files.sh <sandbox>` — re-installs agent files and the status line (model, cost, context %, git branch, `*` if tracked files are modified, last commit; dirty check cached 5s, tracked files only) into a running sandbox (tar piped through `sbx exec -i` into `~/.claude`). Re-run after editing files here.
+
+- `scripts/pull-from-sandbox.sh [--force] [--branch <b>] [<clone-name>]` — sandbox -> host sync of committed work, fast-forward only. Branch is "smart": whatever is checked out in the sandbox clone (via `sbx exec`), unless `--branch`. Updates the host branch via `git merge --ff-only` if it's checked out there, else by moving the ref (host checkout never switches branches). No clone name = all `workspace/canton-*` (skips clones whose sandbox is gone); stops at the first problem: dirty host tree, diverged or host-ahead branch, detached/stopped sandbox, missing `sandbox-<name>` remote. `--force` overrides only diverged/ahead (resets to the sandbox tip, prints the old tip), never a dirty tree. Sandbox uncommitted changes only warn. Tested against a fake `sbx` with local repos, not a real sandbox.
 
 Source of truth for agent files in this repo: `claude/CLAUDE.md` (installed as the sandbox's `~/.claude/CLAUDE.md`), `agents/*.agent.md`, `skills/<name>/SKILL.md`. No build/lint/test setup; scripts were only syntax-checked (`bash -n`), not run against a real sbx.
