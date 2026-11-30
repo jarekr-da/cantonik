@@ -3,7 +3,7 @@
 
 CANTON_DEFAULT_REPO_URL="https://github.com/digital-asset/canton"
 # Pinned commit baked into the default (OSS) template; full 40-char SHA (git fetch rejects abbreviated).
-CANTON_DEFAULT_REF="eaa9e7a4bf48793acb35aba270b85a970afe6006"
+CANTON_DEFAULT_REF="3694e3fb1cbb003008975ad4084381003e6e1af9"
 
 # canton_repo_path <url> -> "owner/repo" (lowercase, no .git), for https://, ssh:// and git@host:o/r forms.
 canton_repo_path() {

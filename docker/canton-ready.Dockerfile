@@ -30,7 +30,7 @@ ENV HTTP_PROXY=${HTTP_PROXY} HTTPS_PROXY=${HTTPS_PROXY} NO_PROXY=${NO_PROXY} \
 # Which canton commit to bake. shell.nix + nix/sources.json under this ref pin everything.
 # Full 40-char SHA — `git fetch origin <ref>` rejects an abbreviated SHA ("couldn't find remote ref").
 ARG CANTON_REPO=https://github.com/digital-asset/canton
-ARG CANTON_REF=eaa9e7a4bf48793acb35aba270b85a970afe6006
+ARG CANTON_REF=3694e3fb1cbb003008975ad4084381003e6e1af9
 
 USER root
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
