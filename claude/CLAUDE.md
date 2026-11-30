@@ -10,7 +10,7 @@ and no project CLAUDE.md is present. It targets the OSS repo
 ```bash
 direnv allow                                        # approves .envrc — required on every fresh clone
 direnv exec . bash -c \
-  'set -o pipefail; export SBT_OPTS="-Xmx8G"; mkdir -p .build-logs; stdbuf -oL -eL sbt --client compile 2>&1 | tee .build-logs/compile.log'
+  'set -o pipefail; export SBT_OPTS="-Xmx8G -Djavax.net.ssl.trustStore=$(jvm-trust-proxy-ca) -Djavax.net.ssl.trustStorePassword=changeit"; mkdir -p .build-logs; stdbuf -oL -eL sbt --client compile 2>&1 | tee .build-logs/compile.log'
 ```
 
 Use `direnv exec . bash -c '...'` — not `direnv exec . sbt ...` directly, and never `nix develop`
@@ -35,8 +35,23 @@ JDK 21, python, z3, …) but does **not** set the build-critical vars canton's `
 
 Canton's `.sbtopts` deliberately sets metaspace/stack/code-cache but **not** the heap (`-Xmx`), with a
 comment telling each dev to export it themselves. direnv does **not** set it either. So **always**
-`export SBT_OPTS="-Xmx8G"` (as above) before sbt — without a big heap, sbt OOMs on this codebase.
+`export SBT_OPTS="-Xmx8G -Djavax.net.ssl.trustStore=$(jvm-trust-proxy-ca) -Djavax.net.ssl.trustStorePassword=changeit"` (as above) before sbt — without a big heap, sbt OOMs on this codebase.
 Lower it if the machine has little RAM; raise it (e.g. `-Xmx12G`) for heavy integration tests.
+
+## JVM must trust the sandbox proxy CA — use `jvm-trust-proxy-ca`
+
+The sandbox firewall proxy re-signs all HTTPS with its own CA. curl/nix/node trust it, but the JDK uses its
+own cacerts, so JVM downloads (e.g. the `z3Install` zip, coursier/maven fetches) fail with
+`PKIX path building failed`. The template ships `jvm-trust-proxy-ca`: run **inside the dev shell** (it needs
+the nix JDK's `keytool`), it builds a truststore = JDK cacerts + proxy CA and prints its path. That is what the
+`-Djavax.net.ssl.trustStore=$(jvm-trust-proxy-ca) -Djavax.net.ssl.trustStorePassword=changeit` part of the
+`SBT_OPTS` above does — keep it in every sbt command. Like the heap, it is locked in when the sbt server
+boots; if sbt was started without it, `sbt --client shutdown` and rerun.
+
+## Nix daemon
+
+nix commands (and so `direnv exec .`) need the nix daemon. It should start by itself; if you see
+"cannot connect to socket /nix/var/nix/daemon-socket/socket", run `nix-daemon-ensure` and retry.
 
 ## Common sbt commands
 
@@ -66,7 +81,7 @@ or package, and **run at least one affected test before calling a task done** (a
 enough):
 
 ```bash
-direnv exec . bash -c 'export SBT_OPTS="-Xmx8G"; sbt --client "community-app/testOnly *SimplestPingBftOrderingIntegrationTestH2"'
+direnv exec . bash -c 'export SBT_OPTS="-Xmx8G -Djavax.net.ssl.trustStore=$(jvm-trust-proxy-ca) -Djavax.net.ssl.trustStorePassword=changeit"; sbt --client "community-app/testOnly *SimplestPingBftOrderingIntegrationTestH2"'
 ```
 
 - **Wildcard the class name** — `*<TestClassName>` matches without the full package path, e.g.
