@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# create_canton.sh — create (or resume) an sbx --clone sandbox with Canton for one branch.
+# RUN ON THE HOST.
+#
+# Usage: scripts/create_canton.sh <branch>
+#
+# 1. git clones Canton on the host into workspace/canton-<branch> (skipped if it exists)
+# 2. creates sbx sandbox 'canton-<branch>' in --clone mode from that checkout, on branch <branch>
+# 3. installs cantonik's CLAUDE.md + agents + skills into the sandbox's ~/.claude
+# 4. attaches (sbx run)
+#
+# Env overrides:
+#   CANTON_REPO_URL  default https://github.com/digital-asset/canton (set for the closed-source repo)
+#   TEMPLATE         sbx template, default canton-ready (must already be loaded: sbx template list)
+#   WORKSPACE        where host clones live, default <repo>/workspace
+#   GIT_USER_NAME / GIT_USER_EMAIL   configured inside the sandbox if set
+set -euo pipefail
+
+[ "$#" -eq 1 ] || { echo "usage: $0 <branch>" >&2; exit 1; }
+BRANCH="$1"
+case "$BRANCH" in ""|-*|*[!A-Za-z0-9._/-]*) echo "create_canton: invalid branch name '$BRANCH'" >&2; exit 1;; esac
+
+BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CANTON_REPO_URL="${CANTON_REPO_URL:-https://github.com/digital-asset/canton}"
+TEMPLATE="${TEMPLATE:-canton-ready}"
+WORKSPACE="${WORKSPACE:-$BASE_DIR/workspace}"
+SLUG="${BRANCH//\//-}"                 # feature/x -> feature-x (usable in dir and sandbox names)
+SANDBOX="canton-$SLUG"
+CLONE_DIR="$WORKSPACE/$SANDBOX"
+
+log() { printf '\033[1;32m[create_canton]\033[0m %s\n' "$*"; }
+
+command -v sbx >/dev/null 2>&1 || { echo "create_canton: 'sbx' not found — run on the HOST." >&2; exit 1; }
+command -v git >/dev/null 2>&1 || { echo "create_canton: 'git' not found." >&2; exit 1; }
+
+if sbx ls 2>/dev/null | awk 'NR>1 {print $1}' | grep -qxF "$SANDBOX"; then
+  log "sandbox '$SANDBOX' exists — refreshing agent files and resuming"
+  "$BASE_DIR/scripts/sync-agent-files.sh" "$SANDBOX" || log "WARN: agent file sync failed (is the sandbox running?)"
+  exec sbx run --name "$SANDBOX"
+fi
+
+if [ -d "$CLONE_DIR/.git" ]; then
+  log "host clone $CLONE_DIR already exists — reusing"
+else
+  log "cloning $CANTON_REPO_URL -> $CLONE_DIR"
+  mkdir -p "$WORKSPACE"
+  git clone "$CANTON_REPO_URL" "$CLONE_DIR"
+fi
+
+log "creating --clone sandbox '$SANDBOX' (template: $TEMPLATE)"
+sbx create --clone -t "$TEMPLATE" --name "$SANDBOX" claude "$CLONE_DIR"
+
+[ -n "${GIT_USER_NAME:-}" ]  && sbx exec "$SANDBOX" git config --global user.name  "$GIT_USER_NAME"  || true
+[ -n "${GIT_USER_EMAIL:-}" ] && sbx exec "$SANDBOX" git config --global user.email "$GIT_USER_EMAIL" || true
+
+# sbx mirrors the host path inside the sandbox, so git -C "$CLONE_DIR" targets the in-container clone.
+sbx exec "$SANDBOX" git -C "$CLONE_DIR" checkout "$BRANCH" 2>/dev/null \
+  || sbx exec "$SANDBOX" git -C "$CLONE_DIR" checkout -b "$BRANCH" \
+  || log "WARN: couldn't create '$BRANCH' — run 'git checkout -b $BRANCH' once attached"
+
+"$BASE_DIR/scripts/sync-agent-files.sh" "$SANDBOX"
+
+log "attaching… pull commits to the host with: git -C $CLONE_DIR fetch sandbox-$SANDBOX"
+exec sbx run --name "$SANDBOX"

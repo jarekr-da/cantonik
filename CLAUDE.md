@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Early-stage: the repo currently holds only `README.md` and this file. The scripts and shared agent files described below are **planned, not yet written** — update this file as they land. Treat the "Planned design" section as the user's stated intent, not as existing code.
+Early-stage. Implemented: `scripts/create_canton.sh`, `scripts/sync-agent-files.sh`, and the shared agent files. Not yet written: pull/sync-back scripts (sandbox -> host for code, sandbox -> repo for edited agent files). Treat "Planned design" as intent, not existing code.
 
 ## Purpose
 
@@ -46,4 +46,9 @@ This is a Canton-specific take on the sibling project at `/Users/jarekratajski/d
 
 ## Commands
 
-None yet — there is no build, lint, or test setup. Once scripts exist, document their usage here.
+Run on the host (need `sbx`; the `canton-ready` template must already be loaded via sbx-templates):
+
+- `scripts/create_canton.sh <branch>` — clones Canton to `workspace/canton-<branch>`, creates/resumes sandbox `canton-<branch>` (`sbx create --clone`), checks out `<branch>` inside it, installs agent files, attaches. Env: `CANTON_REPO_URL` (closed-source repo), `TEMPLATE`, `WORKSPACE`, `GIT_USER_NAME`/`GIT_USER_EMAIL`.
+- `scripts/sync-agent-files.sh <sandbox>` — re-installs agent files into a running sandbox (tar piped through `sbx exec -i` into `~/.claude`). Re-run after editing files here.
+
+Source of truth for agent files in this repo: `claude/CLAUDE.md` (installed as the sandbox's `~/.claude/CLAUDE.md`; adapted from sbx-templates' `canton-ready-claude.md`), `agents/*.agent.md`, `skills/<name>/SKILL.md`. No build/lint/test setup; scripts were only syntax-checked (`bash -n`), not run against a real sbx.
