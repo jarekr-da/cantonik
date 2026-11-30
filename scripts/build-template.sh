@@ -46,9 +46,9 @@ PROXY_ARGS=(
 )
 
 # The Dockerfiles clone their repo inside the build; the context only holds small COPY assets
-# (the baked CLAUDE.md), never the host workspace.
+# (the baked CLAUDE.md and status line files), never the host workspace.
 new_ctx() { mktemp -d; }
-stage_ctx_assets() { cp "$HERE/claude/CLAUDE.md" "$1/CLAUDE.md"; }
+stage_ctx_assets() { cp "$HERE/claude/CLAUDE.md" "$HERE/claude/statusline.sh" "$HERE/claude/install-statusline.py" "$1/"; }
 
 _cleanup() {
   docker buildx rm "$BUILDER_NAME" >/dev/null 2>&1 || true

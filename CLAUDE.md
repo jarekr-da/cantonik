@@ -23,7 +23,7 @@ An optional **closed-source Canton repo** (different URL) must be supported alon
 `scripts/build-template.sh [base|canton]` builds the sbx templates from `docker/` and writes OCI/docker tars to `workspace/`; load with `sbx template load workspace/canton-ready.tar`.
 
 - `nix-direnv-sandbox` (`docker/nix-direnv.Dockerfile`): claude-code sandbox base + Determinate Nix, flakes, direnv/nix-direnv, lnav, an entrypoint that auto-starts the nix daemon, and `jvm-trust-proxy-ca` (JVM truststore with the sbx proxy CA).
-- `canton-ready` (`docker/canton-ready.Dockerfile`): FROM the base, plus canton's pinned OSS `shell.nix` dev shell realized into `/nix` (read-only layers, so it doesn't use the 20G writable overlay) and `claude/CLAUDE.md` baked as `~/.claude/CLAUDE.md` (a fallback; `sync-agent-files.sh` overwrites it). `CANTON_REF` pins the baked commit (full 40-char SHA) and is recorded in `/etc/canton-ready.ref`; if the cloned checkout's `nix/`/`shell.nix` drift from it, the first build is just slower.
+- `canton-ready` (`docker/canton-ready.Dockerfile`): FROM the base, plus canton's pinned OSS `shell.nix` dev shell realized into `/nix` (read-only layers, so it doesn't use the 20G writable overlay) and `claude/CLAUDE.md` baked as `~/.claude/CLAUDE.md` (a fallback; `sync-agent-files.sh` overwrites it) and the status line (`claude/statusline.sh` + `claude/install-statusline.py`, which merges the `statusLine` entry into `~/.claude/settings.json` without touching other settings). `CANTON_REF` pins the baked commit (full 40-char SHA) and is recorded in `/etc/canton-ready.ref`; if the cloned checkout's `nix/`/`shell.nix` drift from it, the first build is just slower.
 - Build needs Docker on the host, `gh auth login`, and the domains in `docs/NETWORK-ALLOWS.md`. Origin: derived from the sibling `sbx-templates` project (splice/daml/wallet parts intentionally not carried over).
 
 ## sbx clone-mode facts that shape the design
@@ -47,6 +47,6 @@ An optional **closed-source Canton repo** (different URL) must be supported alon
 Run on the host (need `sbx`, and the `canton-ready` template loaded — see Template build):
 
 - `scripts/create_canton.sh <branch>` — clones Canton to `workspace/canton-<branch>`, creates/resumes sandbox `canton-<branch>` (`sbx create --clone`), checks out `<branch>` inside it, installs agent files, attaches. Env: `CANTON_REPO_URL` (closed-source repo), `TEMPLATE`, `WORKSPACE`, `GIT_USER_NAME`/`GIT_USER_EMAIL`.
-- `scripts/sync-agent-files.sh <sandbox>` — re-installs agent files into a running sandbox (tar piped through `sbx exec -i` into `~/.claude`). Re-run after editing files here.
+- `scripts/sync-agent-files.sh <sandbox>` — re-installs agent files and the status line (model, cost, context %, git branch, `*` if tracked files are modified, last commit; dirty check cached 5s, tracked files only) into a running sandbox (tar piped through `sbx exec -i` into `~/.claude`). Re-run after editing files here.
 
 Source of truth for agent files in this repo: `claude/CLAUDE.md` (installed as the sandbox's `~/.claude/CLAUDE.md`), `agents/*.agent.md`, `skills/<name>/SKILL.md`. No build/lint/test setup; scripts were only syntax-checked (`bash -n`), not run against a real sbx.

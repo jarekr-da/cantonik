@@ -72,6 +72,12 @@ RUN echo "$CANTON_REF" > /etc/canton-ready.ref
 # baked copy is only a fallback for sandboxes created without cantonik.
 COPY --chown=agent:agent CLAUDE.md /home/agent/.claude/CLAUDE.md
 
+# Status line (model, cost, context %, git branch/dirty/last commit). Same files sync-agent-files.sh
+# installs at runtime; here the settings.json merge keeps the base image's other settings (hooks etc.).
+COPY --chown=agent:agent statusline.sh /home/agent/.claude/statusline.sh
+COPY install-statusline.py /tmp/install-statusline.py
+RUN runuser -u agent -- env HOME=/home/agent python3 /tmp/install-statusline.py && rm /tmp/install-statusline.py
+
 # Don't bake the build-time proxy into the runtime image.
 ENV HTTP_PROXY= HTTPS_PROXY= NO_PROXY= http_proxy= https_proxy= no_proxy=
 
