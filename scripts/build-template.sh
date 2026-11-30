@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build-template.sh — build an sbx template image and export it to a tar you load on the HOST.
+# build-template.sh — build an sbx template image, export it to a tar and load it into sbx.
 #
 # Usage:
 #   scripts/build-template.sh base     # nix-direnv-sandbox (generic: Nix + direnv + lnav)
@@ -21,10 +21,10 @@
 # second large copy into the Docker image store. The small base is loaded into the store (so canton
 # can build FROM it) and `docker save`d.
 #
-# Env overrides: CANTON_REPO_URL, CANTON_REF (full 40-char SHA), TEMPLATE, CANTON_TAG, BASE_TAG, GIT_TOKEN, KEEP_IMAGE=1.
+# Env overrides: CANTON_REPO_URL, CANTON_REF (full 40-char SHA), TEMPLATE, CANTON_TAG, BASE_TAG, GIT_TOKEN, KEEP_IMAGE=1, NO_LOAD=1.
 #
-# After it finishes, on the HOST:
-#   sbx template load workspace/<image>.tar
+# When done it runs `sbx template load` on the tar itself (skip with NO_LOAD=1, or if `sbx` isn't on PATH
+# you get the command to run by hand).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -168,9 +168,16 @@ case "$TARGET" in
   *) echo "unknown target '$TARGET' (use: base | canton)" >&2; exit 2 ;;
 esac
 
+if [ "${NO_LOAD:-0}" != 1 ] && command -v sbx >/dev/null 2>&1; then
+  log "loading $OUT_DIR/$OUTFILE into sbx …"
+  sbx template load "$OUT_DIR/$OUTFILE"
+  log "done — template loaded."
+else
+  log "done. Not loaded (NO_LOAD=1 or 'sbx' not found); load it on the HOST: sbx template load \"$OUT_DIR/$OUTFILE\""
+fi
+
 cat <<MSG
 
-[build-template] done. Now, on the HOST:
-  sbx template load "$OUT_DIR/$OUTFILE"
+Next:
   $( [ "$TARGET" = canton ] && ! canton_is_default_repo "$CANTON_REPO_URL" && echo "CANTON_REPO_URL=$CANTON_REPO_URL ")scripts/create-canton.sh <branch>
 MSG

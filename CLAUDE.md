@@ -20,7 +20,7 @@ An optional **closed-source Canton repo** (different URL) must be supported alon
 
 ## Template build (self-contained)
 
-`scripts/build-template.sh [base|canton]` builds the sbx templates from `docker/` and writes OCI/docker tars to `workspace/`; load with `sbx template load workspace/canton-ready.tar`.
+`scripts/build-template.sh [base|canton]` builds the sbx templates from `docker/` and writes OCI/docker tars to `workspace/`; it then runs `sbx template load` itself (`NO_LOAD=1` to skip).
 
 - `nix-direnv-sandbox` (`docker/nix-direnv.Dockerfile`): claude-code sandbox base + Determinate Nix, flakes, direnv/nix-direnv, lnav, an entrypoint that auto-starts the nix daemon, and `jvm-trust-proxy-ca` (JVM truststore with the sbx proxy CA).
 - `canton-ready` (`docker/canton-ready.Dockerfile`): FROM the base, plus canton's pinned OSS `shell.nix` dev shell realized into `/nix` (read-only layers, so it doesn't use the 20G writable overlay) and `claude/CLAUDE.md` baked as `~/.claude/CLAUDE.md` (a fallback; `push-agent-files.sh` overwrites it) and the status line (`claude/statusline.sh` + `claude/install-statusline.py`, which merges the `statusLine` entry into `~/.claude/settings.json` without touching other settings). `CANTON_REF` pins the baked commit (full 40-char SHA) and is recorded in `/etc/canton-ready.ref`; if the cloned checkout's `nix/`/`shell.nix` drift from it, the first build is just slower.
