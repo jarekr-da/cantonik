@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # push-agent-files.sh — install this repo's shared agent files into a running sbx sandbox's ~/.claude.
 # RUN ON THE HOST. Installs: claude/CLAUDE.md, claude/statusline.sh (+ statusLine in settings.json),
-# agents/, skills/.
+# agents/ -> ~/.claude/agents, skills/ -> <clone>/.claude/skills (~/.claude/skills is a read-only mount in
+# sandboxes; clone dir = workspace/<sandbox>, override with AGENT_PROJECT_DIR).
 #
 # Usage: scripts/push-agent-files.sh [--dry-run] [--force] <sandbox-name>
 #

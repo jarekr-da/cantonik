@@ -11,7 +11,6 @@ the host and, piped over `sbx exec -i <sb> python3 - list ...`, inside a sandbox
 import argparse, hashlib, os, subprocess, sys, time
 
 TOP_FILES = ("CLAUDE.md", "statusline.sh")
-TOP_DIRS = ("agents", "skills")
 HOST_PATH = {"CLAUDE.md": "claude/CLAUDE.md", "statusline.sh": "claude/statusline.sh"}  # rel -> repo path
 
 
@@ -30,15 +29,15 @@ def cmd_list(a):
         p = os.path.join(a.files_root, n)
         if os.path.isfile(p):
             rows.append((n, p))
-    for d in TOP_DIRS:
-        for dp, dns, fns in os.walk(os.path.join(a.dirs_root, d)):
+    for d, root in (("agents", a.agents_root), ("skills", a.skills_root)):
+        for dp, dns, fns in os.walk(root):
             dns[:] = [x for x in dns if not x.startswith(".")]
             for fn in fns:
                 if fn.startswith(".") or fn.endswith("~"):
                     continue
                 p = os.path.join(dp, fn)
                 if os.path.isfile(p) and not os.path.islink(p):
-                    rows.append((os.path.relpath(p, a.dirs_root), p))
+                    rows.append((d + "/" + os.path.relpath(p, root).replace(os.sep, "/"), p))
     for rel, p in sorted(rows):
         print("%s\t%d\t%s" % (rel, int(os.stat(p).st_mtime), sha(p)))
 
@@ -105,7 +104,7 @@ def cmd_plan(a):
 def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
-    l = sp.add_parser("list"); l.add_argument("--files-root", required=True); l.add_argument("--dirs-root", required=True)
+    l = sp.add_parser("list"); l.add_argument("--files-root", required=True); l.add_argument("--agents-root", required=True); l.add_argument("--skills-root", required=True)
     p = sp.add_parser("plan")
     p.add_argument("--host", required=True); p.add_argument("--sandbox", required=True)
     p.add_argument("--mode", choices=("pull", "push", "sync"), required=True)

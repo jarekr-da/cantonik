@@ -10,7 +10,9 @@
 # have the same date — that is what makes dates usable as the "who changed last" signal.
 #
 # Mapping (sandbox ~/.claude <-> repo): CLAUDE.md <-> claude/CLAUDE.md, statusline.sh <-> claude/statusline.sh,
-# agents/** <-> agents/**, skills/** <-> skills/**.
+# agents/** <-> ~/.claude/agents/**. skills/** <-> <clone>/.claude/skills/** (NOT ~/.claude/skills: in a sandbox
+# that is a read-only host mount); the clone dir is workspace/<sandbox> (override: AGENT_PROJECT_DIR) and
+# .claude/ is added to its .git/info/exclude.
 
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_DIR="$(cd "$LIB_DIR/.." && pwd)"
@@ -52,14 +54,25 @@ agent_sync() {
   tmp="$(mktemp -d)"; AGENT_TMP="$tmp"; trap 'rm -rf "$AGENT_TMP"' EXIT
   ts="$(date +%Y%m%d-%H%M%S)"
 
-  python3 -I "$PY" list --files-root "$BASE_DIR/claude" --dirs-root "$BASE_DIR" > "$tmp/host.tsv"
-  sbx exec -i "$SANDBOX" bash -c 'python3 - list --files-root "$HOME/.claude" --dirs-root "$HOME/.claude"' < "$PY" > "$tmp/sb.tsv" \
+  # ~/.claude/skills is a READ-ONLY host mount inside sandboxes, so skills live in the clone's project dir
+  # instead: <clone>/.claude/skills (hidden from git via .git/info/exclude). The clone path mirrors the host path.
+  PROJ="${AGENT_PROJECT_DIR:-$BASE_DIR/workspace/$SANDBOX}"
+  SKILLS_OK=1
+  sbx exec "$SANDBOX" test -d "$PROJ/.git" 2>/dev/null || SKILLS_OK=0
+  if [ "$SKILLS_OK" = 0 ]; then warn "no git checkout at '$PROJ' in the sandbox — skills skipped (set AGENT_PROJECT_DIR to the project dir)."; fi
+
+  python3 -I "$PY" list --files-root "$BASE_DIR/claude" --agents-root "$BASE_DIR/agents" --skills-root "$BASE_DIR/skills" > "$tmp/host.tsv"
+  sbx exec -i "$SANDBOX" bash -c 'python3 - list --files-root "$HOME/.claude" --agents-root "$HOME/.claude/agents" --skills-root "$1/.claude/skills"' _ "$PROJ" < "$PY" > "$tmp/sb.tsv" \
     || die "can't list files in '$SANDBOX' (is it running? sbx ls)"
 
   plan="$tmp/plan.tsv"
   local pargs=(plan --host "$tmp/host.tsv" --sandbox "$tmp/sb.tsv" --mode "$MODE" --tolerance "$TOLERANCE" --repo "$BASE_DIR")
   if [ "$FORCE" = 1 ]; then pargs+=(--force); fi
   python3 -I "$PY" "${pargs[@]}" > "$plan"
+
+  if [ "$SKILLS_OK" = 0 ]; then
+    awk -F'\t' -v OFS='\t' '$2 ~ /^skills\// && ($1=="push"||$1=="pull") {$1="skip"; $3="project dir not found in sandbox"} {print}' "$plan" > "$plan.new" && mv "$plan.new" "$plan"
+  fi
 
   agent_print_plan "$plan"
   awk -F'\t' '$1=="push"{print $2}' "$plan" > "$tmp/push.list"
@@ -95,10 +108,16 @@ agent_print_plan() {
   [ "$any" = 1 ] || log "nothing to do — host and sandbox agent files match."
 }
 
+# Remote prelude: maps a ~/.claude-layout path to its real place in the sandbox. $1 of the remote shell = project dir.
+REMOTE_PRE='P="$1"; sbp() { case "$1" in skills/*) printf "%s/.claude/%s" "$P" "$1";; *) printf "%s/.claude/%s" "$HOME" "$1";; esac; };'
+
 agent_apply_pull() {   # $1 tmp, $2 timestamp: sandbox -> host
   local tmp="$1" ts="$2" rel hp
   mkdir -p "$tmp/pull-stage"
-  sbx exec -i "$SANDBOX" bash -c 'cd "$HOME/.claude" && tar -cf - -T -' < "$tmp/pull.list" | tar -xf - -C "$tmp/pull-stage" \
+  sbx exec -i "$SANDBOX" bash -c "$REMOTE_PRE"'
+    s="$(mktemp -d)"
+    while IFS= read -r f; do mkdir -p "$s/$(dirname "$f")"; cp -p "$(sbp "$f")" "$s/$f"; done
+    tar -cf - -C "$s" .; rm -rf "$s"' _ "$PROJ" < "$tmp/pull.list" | tar -xf - -C "$tmp/pull-stage" \
     || die "tar from sandbox failed; host untouched"
   while IFS= read -r rel; do
     hp="$BASE_DIR/$(host_rel "$rel")"
@@ -110,16 +129,24 @@ agent_apply_pull() {   # $1 tmp, $2 timestamp: sandbox -> host
 }
 
 agent_apply_push() {   # $1 tmp, $2 timestamp: host -> sandbox
-  local tmp="$1" ts="$2" rel
+  local tmp="$1" ts="$2" rel tarflags=""
   mkdir -p "$tmp/push-stage"
   while IFS= read -r rel; do
     mkdir -p "$tmp/push-stage/$(dirname "$rel")"
     cp -p "$BASE_DIR/$(host_rel "$rel")" "$tmp/push-stage/$rel"
   done < "$tmp/push.list"
-  sbx exec -i "$SANDBOX" bash -c '
-    cd "$HOME/.claude" 2>/dev/null || exit 0; d=".cantonik-backup/$0"
-    while IFS= read -r f; do [ -f "$f" ] && { mkdir -p "$d/$(dirname "$f")"; cp -p "$f" "$d/$f"; }; done
-    true' "$ts" < "$tmp/push.list"
-  tar -C "$tmp/push-stage" -cf - . | sbx exec -i "$SANDBOX" bash -c 'mkdir -p "$HOME/.claude" && tar -xf - -C "$HOME/.claude"' \
+  if tar --help 2>&1 | grep -q -- --no-xattrs; then tarflags="--no-xattrs"; fi   # bsdtar: drop macOS xattr headers
+  COPYFILE_DISABLE=1 tar $tarflags -C "$tmp/push-stage" -cf - . | sbx exec -i "$SANDBOX" bash -c "$REMOTE_PRE"'
+    s="$(mktemp -d)"; tar -xf - -C "$s" || exit 1
+    b="$HOME/.claude/.cantonik-backup/$0"; skills=0
+    (cd "$s" && find . -type f | sed "s#^\./##") | while IFS= read -r f; do
+      dst="$(sbp "$f")"
+      if [ -f "$dst" ]; then mkdir -p "$b/$(dirname "$f")"; cp -p "$dst" "$b/$f"; fi
+      mkdir -p "$(dirname "$dst")"; cp -p "$s/$f" "$dst"
+    done
+    if [ -d "$s/skills" ]; then   # keep the project clone clean: hide .claude/ from git status
+      mkdir -p "$P/.git/info"; grep -qxF "/.claude/" "$P/.git/info/exclude" 2>/dev/null || echo "/.claude/" >> "$P/.git/info/exclude"
+    fi
+    rm -rf "$s"' "$ts" "$PROJ" \
     || die "tar into sandbox failed"
 }
