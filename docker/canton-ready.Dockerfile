@@ -9,7 +9,7 @@
 # sandbox's small root disk is irrelevant.
 #
 # Build:  scripts/build-template.sh canton   ->  workspace/canton-ready.tar   (builds the base first)
-# Host:   sbx template load workspace/canton-ready.tar   (then scripts/create_canton.sh <branch>)
+# Host:   sbx template load workspace/canton-ready.tar   (then scripts/create-canton.sh <branch>)
 #
 # canton uses a traditional (non-flake) nix expression: `.envrc` does `use nix ./shell.nix`, and
 # `shell.nix` pulls nixpkgs via niv (nix/sources.{nix,json}). We realize that SAME dev shell with

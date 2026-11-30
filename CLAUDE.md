@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Early-stage. Implemented: `scripts/create_canton.sh`, `scripts/sync-agent-files.sh`, `scripts/build-template.sh` and the shared agent files. Not yet written: pull/sync-back scripts (sandbox -> host for code, sandbox -> repo for edited agent files). Treat "Planned design" as intent, not existing code.
+Early-stage. Implemented: `scripts/create-canton.sh`, `scripts/sync-agent-files.sh`, `scripts/build-template.sh` and the shared agent files. Not yet written: pull/sync-back scripts (sandbox -> host for code, sandbox -> repo for edited agent files). Treat "Planned design" as intent, not existing code.
 
 ## Purpose
 
@@ -40,13 +40,14 @@ An optional **closed-source Canton repo** (different URL) must be supported alon
 - **Launcher script(s)** — create a Canton clone sandbox from a configurable repo URL (default OSS canton; override for the closed-source repo), named per feature/branch, using a `canton-ready`-style template.
 - **Shared agent files** — a directory in this repo (skills, agents, global `CLAUDE.md` content) that is the single source of truth. Scripts install it into sandboxes (e.g. under `~/.claude/`) and can pull changes made inside a sandbox back into this repo, so editing agent files in either place stays in sync.
 - **Pull script(s)** — thin wrappers over the `sandbox-<name>` remote to bring a clone's commits to the host Canton checkout (in the style of `fetch-sandbox.sh`).
+- Naming: kebab-case for all scripts and files (`create-canton.sh`, `build-template.sh`), never snake_case.
 - Scripts are bash (`#!/usr/bin/env bash`, `set -euo pipefail`), configured via env-var overrides with defaults, and are run **on the host**, not inside the sandbox.
 
 ## Commands
 
 Run on the host (need `sbx`, and the `canton-ready` template loaded — see Template build):
 
-- `scripts/create_canton.sh <branch>` — clones Canton to `workspace/canton-<branch>`, creates/resumes sandbox `canton-<branch>` (`sbx create --clone`), checks out `<branch>` inside it, installs agent files, attaches. Env: `CANTON_REPO_URL` (closed-source repo), `TEMPLATE`, `WORKSPACE`, `GIT_USER_NAME`/`GIT_USER_EMAIL`.
+- `scripts/create-canton.sh <branch>` — clones Canton to `workspace/canton-<branch>`, creates/resumes sandbox `canton-<branch>` (`sbx create --clone`), checks out `<branch>` inside it, installs agent files, attaches. Env: `CANTON_REPO_URL` (closed-source repo), `TEMPLATE`, `WORKSPACE`, `GIT_USER_NAME`/`GIT_USER_EMAIL`.
 - `scripts/sync-agent-files.sh <sandbox>` — re-installs agent files and the status line (model, cost, context %, git branch, `*` if tracked files are modified, last commit; dirty check cached 5s, tracked files only) into a running sandbox (tar piped through `sbx exec -i` into `~/.claude`). Re-run after editing files here.
 
 Source of truth for agent files in this repo: `claude/CLAUDE.md` (installed as the sandbox's `~/.claude/CLAUDE.md`), `agents/*.agent.md`, `skills/<name>/SKILL.md`. No build/lint/test setup; scripts were only syntax-checked (`bash -n`), not run against a real sbx.

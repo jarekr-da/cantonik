@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# create_canton.sh — create (or resume) an sbx --clone sandbox with Canton for one branch.
+# create-canton.sh — create (or resume) an sbx --clone sandbox with Canton for one branch.
 # RUN ON THE HOST.
 #
-# Usage: scripts/create_canton.sh <branch>
+# Usage: scripts/create-canton.sh <branch>
 #
 # 1. git clones Canton on the host into workspace/canton-<branch> (skipped if it exists)
 # 2. creates sbx sandbox 'canton-<branch>' in --clone mode from that checkout, on branch <branch>
@@ -19,7 +19,7 @@ set -euo pipefail
 
 [ "$#" -eq 1 ] || { echo "usage: $0 <branch>" >&2; exit 1; }
 BRANCH="$1"
-case "$BRANCH" in ""|-*|*[!A-Za-z0-9._/-]*) echo "create_canton: invalid branch name '$BRANCH'" >&2; exit 1;; esac
+case "$BRANCH" in ""|-*|*[!A-Za-z0-9._/-]*) echo "create-canton: invalid branch name '$BRANCH'" >&2; exit 1;; esac
 
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CANTON_REPO_URL="${CANTON_REPO_URL:-https://github.com/digital-asset/canton}"
@@ -29,10 +29,10 @@ SLUG="${BRANCH//\//-}"                 # feature/x -> feature-x (usable in dir a
 SANDBOX="canton-$SLUG"
 CLONE_DIR="$WORKSPACE/$SANDBOX"
 
-log() { printf '\033[1;32m[create_canton]\033[0m %s\n' "$*"; }
+log() { printf '\033[1;32m[create-canton]\033[0m %s\n' "$*"; }
 
-command -v sbx >/dev/null 2>&1 || { echo "create_canton: 'sbx' not found — run on the HOST." >&2; exit 1; }
-command -v git >/dev/null 2>&1 || { echo "create_canton: 'git' not found." >&2; exit 1; }
+command -v sbx >/dev/null 2>&1 || { echo "create-canton: 'sbx' not found — run on the HOST." >&2; exit 1; }
+command -v git >/dev/null 2>&1 || { echo "create-canton: 'git' not found." >&2; exit 1; }
 
 if sbx ls 2>/dev/null | awk 'NR>1 {print $1}' | grep -qxF "$SANDBOX"; then
   log "sandbox '$SANDBOX' exists — refreshing agent files and resuming"
@@ -41,7 +41,7 @@ if sbx ls 2>/dev/null | awk 'NR>1 {print $1}' | grep -qxF "$SANDBOX"; then
 fi
 
 if ! sbx template list 2>/dev/null | grep -qwF "$TEMPLATE"; then
-  echo "create_canton: sbx template '$TEMPLATE' is not loaded. Build and load it first:" >&2
+  echo "create-canton: sbx template '$TEMPLATE' is not loaded. Build and load it first:" >&2
   echo "  $BASE_DIR/scripts/build-template.sh canton && sbx template load $WORKSPACE/canton-ready.tar" >&2
   exit 1
 fi

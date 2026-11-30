@@ -131,5 +131,5 @@ cat <<MSG
 
 [build-template] done. Now, on the HOST:
   sbx template load "$OUT_DIR/$OUTFILE"
-  scripts/create_canton.sh <branch>
+  scripts/create-canton.sh <branch>
 MSG
