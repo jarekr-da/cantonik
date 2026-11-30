@@ -82,11 +82,11 @@ RUN echo "$CANTON_REF" > /etc/canton-ready.ref
 # Bake canton build guidance into the runtime user's memory (~/.claude/CLAUDE.md) so every
 # canton-ready sandbox has it, including `sbx run --clone` where the cloned repo carries no project
 # CLAUDE.md. Source of truth is claude/CLAUDE.md in the cantonik repo; build-template.sh stages it
-# into the build context as CLAUDE.md. scripts/sync-agent-files.sh overwrites it at runtime, so this
+# into the build context as CLAUDE.md. scripts/push-agent-files.sh overwrites it at runtime, so this
 # baked copy is only a fallback for sandboxes created without cantonik.
 COPY --chown=agent:agent CLAUDE.md /home/agent/.claude/CLAUDE.md
 
-# Status line (model, cost, context %, git branch/dirty/last commit). Same files sync-agent-files.sh
+# Status line (model, cost, context %, git branch/dirty/last commit). Same files push-agent-files.sh
 # installs at runtime; here the settings.json merge keeps the base image's other settings (hooks etc.).
 COPY --chown=agent:agent statusline.sh /home/agent/.claude/statusline.sh
 COPY install-statusline.py /tmp/install-statusline.py

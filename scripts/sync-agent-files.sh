@@ -1,30 +1,16 @@
 #!/usr/bin/env bash
-# sync-agent-files.sh — install cantonik's shared agent files into a running sbx sandbox's ~/.claude.
-# RUN ON THE HOST. Safe to re-run: it overwrites the same files (use it to update a live sandbox).
+# sync-agent-files.sh — two-way sync of agent files between this repo and a running sbx sandbox.
+# RUN ON THE HOST. Per file, the NEWER side wins: sandbox-newer files are pulled into the repo,
+# host-newer files are pushed into the sandbox. (See pull-/push-agent-files.sh for the one-way variants.)
 #
-# Usage: scripts/sync-agent-files.sh <sandbox-name>
+# Usage: scripts/sync-agent-files.sh [--dry-run] [--force] <sandbox-name>
 #
-# Installs:  claude/CLAUDE.md -> ~/.claude/CLAUDE.md
-#            agents/          -> ~/.claude/agents/
-#            skills/          -> ~/.claude/skills/
-#            claude/statusline.sh -> ~/.claude/statusline.sh, and settings.json's statusLine pointed at it
-#            (merged with python3, all other settings kept)
+# Same date but different content = conflict: skipped and listed, exit status 2 (--force: host wins).
+# A host file with uncommitted git changes is never overwritten by a pull (reported as a conflict).
+# Nothing is deleted; overwritten files are backed up (host: workspace/.agent-backup/<ts>/,
+# sandbox: ~/.claude/.cantonik-backup/<ts>/). Dates are clock-skew corrected, tolerance AGENT_SYNC_TOLERANCE=2s.
 set -euo pipefail
-
-[ "$#" -eq 1 ] || { echo "usage: $0 <sandbox-name>" >&2; exit 1; }
-SANDBOX="$1"
-BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-command -v sbx >/dev/null 2>&1 || { echo "sync-agent-files: 'sbx' not found — run on the HOST." >&2; exit 1; }
-
-STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
-cp "$BASE_DIR/claude/CLAUDE.md" "$STAGE/CLAUDE.md"
-cp -R "$BASE_DIR/agents" "$STAGE/agents"
-cp -R "$BASE_DIR/skills" "$STAGE/skills"
-cp "$BASE_DIR/claude/statusline.sh" "$STAGE/statusline.sh"
-
-# tar over stdin: no mounts needed, works in clone mode. $HOME is expanded inside the sandbox.
-tar -C "$STAGE" -cf - . | sbx exec -i "$SANDBOX" bash -c 'mkdir -p "$HOME/.claude" && tar -xf - -C "$HOME/.claude"'
-sbx exec -i "$SANDBOX" python3 - < "$BASE_DIR/claude/install-statusline.py"
-echo "[sync-agent-files] installed CLAUDE.md, agents/, skills/, statusline into '$SANDBOX':~/.claude"
+LOG_TAG=sync-agent-files; MODE=sync
+. "$(dirname "${BASH_SOURCE[0]}")/lib-agent-files.sh"
+agent_parse_args "$@"
+agent_sync

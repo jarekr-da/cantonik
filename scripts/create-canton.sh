@@ -39,7 +39,7 @@ command -v git >/dev/null 2>&1 || { echo "create-canton: 'git' not found." >&2; 
 
 if sbx ls 2>/dev/null | awk 'NR>1 {print $1}' | grep -qxF "$SANDBOX"; then
   log "sandbox '$SANDBOX' exists — refreshing agent files and resuming"
-  "$BASE_DIR/scripts/sync-agent-files.sh" "$SANDBOX" || log "WARN: agent file sync failed (is the sandbox running?)"
+  "$BASE_DIR/scripts/push-agent-files.sh" --force "$SANDBOX" || log "WARN: agent file sync failed (is the sandbox running?)"
   exec sbx run --name "$SANDBOX"
 fi
 
@@ -68,7 +68,7 @@ sbx exec "$SANDBOX" git -C "$CLONE_DIR" checkout "$BRANCH" 2>/dev/null \
   || sbx exec "$SANDBOX" git -C "$CLONE_DIR" checkout -b "$BRANCH" \
   || log "WARN: couldn't create '$BRANCH' — run 'git checkout -b $BRANCH' once attached"
 
-"$BASE_DIR/scripts/sync-agent-files.sh" "$SANDBOX"
+"$BASE_DIR/scripts/push-agent-files.sh" --force "$SANDBOX"
 
 log "attaching… pull commits to the host with: git -C $CLONE_DIR fetch sandbox-$SANDBOX"
 exec sbx run --name "$SANDBOX"

@@ -145,7 +145,7 @@ In a template sandbox it starts at boot; logs are at `/tmp/nix-daemon.log` (or `
 ## Shared agents & skills (installed by cantonik)
 
 This file, `~/.claude/agents/` and `~/.claude/skills/` are installed into the sandbox by the
-cantonik wrapper repo (`scripts/sync-agent-files.sh`), not by the template image.
+cantonik wrapper repo (`scripts/push-agent-files.sh`), not by the template image.
 
 - Skill `canton-review` — checklist for reviewing a Canton PR or self-reviewing a diff before
   pushing. Use it when asked to review a PR or prepare one for review.
