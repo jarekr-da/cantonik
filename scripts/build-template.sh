@@ -6,6 +6,13 @@
 #   scripts/build-template.sh canton   # canton-ready (FROM the base + canton's pinned OSS dev shell)
 #   scripts/build-template.sh          # default: canton (builds/loads the base first if missing)
 #
+# Another Canton repo (e.g. the closed-source one):
+#   CANTON_REPO_URL=https://github.com/<owner>/<repo> scripts/build-template.sh canton
+#   - the template is named canton-ready-<owner>-<repo> (the OSS one stays canton-ready); override with TEMPLATE
+#   - CANTON_REF defaults to that repo's HEAD (git ls-remote), not the pinned OSS commit
+#   - private repos: the token (GIT_TOKEN, else `gh auth token`) goes to the build as a BuildKit
+#     secret — never baked into the image or logged. GIT_TOKEN also authenticates the ls-remote.
+#
 # Templates bake the toolchain into READ-ONLY image layers, so /nix never consumes the sandbox's
 # 20G writable overlay. Needs Docker; network domains must be allowed first (docs/NETWORK-ALLOWS.md)
 # and run `gh auth login` beforehand (unauthenticated GitHub rate limits break the Nix install).
@@ -14,7 +21,7 @@
 # second large copy into the Docker image store. The small base is loaded into the store (so canton
 # can build FROM it) and `docker save`d.
 #
-# Env overrides: BASE_TAG, CANTON_TAG, CANTON_REPO, CANTON_REF (full 40-char SHA), KEEP_IMAGE=1.
+# Env overrides: CANTON_REPO_URL, CANTON_REF (full 40-char SHA), TEMPLATE, CANTON_TAG, BASE_TAG, GIT_TOKEN, KEEP_IMAGE=1.
 #
 # After it finishes, on the HOST:
 #   sbx template load workspace/<image>.tar
@@ -24,10 +31,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET="${1:-canton}"
 OUT_DIR="$HERE/workspace"
 
+# shellcheck source=lib-canton.sh
+. "$HERE/scripts/lib-canton.sh"
+
 BASE_TAG="${BASE_TAG:-nix-direnv-sandbox:latest}"
-CANTON_TAG="${CANTON_TAG:-canton-ready:latest}"
-CANTON_REPO="${CANTON_REPO:-https://github.com/digital-asset/canton}"
-CANTON_REF="${CANTON_REF:-eaa9e7a4bf48793acb35aba270b85a970afe6006}"   # full SHA (git fetch rejects abbreviated); digital-asset/canton main
+CANTON_REPO_URL="${CANTON_REPO_URL:-$CANTON_DEFAULT_REPO_URL}"
+TEMPLATE="${TEMPLATE:-$(canton_template_for_url "$CANTON_REPO_URL")}"
+CANTON_TAG="${CANTON_TAG:-$TEMPLATE:latest}"
 
 # The docker driver can't do --output type=oci; a docker-container builder can, but it can't see the
 # host daemon's image store, so the base is exposed through a short-lived local registry.
@@ -38,6 +48,33 @@ REG_PORT=15000
 log() { printf '\033[1;34m[build-template]\033[0m %s\n' "$*"; }
 command -v docker >/dev/null || { echo "build-template: docker not found" >&2; exit 1; }
 mkdir -p "$OUT_DIR"
+
+# Auth for a non-default (typically private) repo: GIT_TOKEN, else the gh CLI's token. The default OSS
+# repo is built anonymously unless GIT_TOKEN is set explicitly.
+GIT_TOKEN="${GIT_TOKEN:-}"
+if [ -z "$GIT_TOKEN" ] && ! canton_is_default_repo "$CANTON_REPO_URL" && command -v gh >/dev/null 2>&1; then
+  GIT_TOKEN="$(gh auth token 2>/dev/null || true)"
+fi
+export GIT_TOKEN
+
+# git_auth <git args…> — run git with the token as an http header (env-only, never on the command line).
+git_auth() {
+  if [ -n "$GIT_TOKEN" ]; then
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+    GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GIT_TOKEN" | base64 | tr -d '\n')" git "$@"
+  else
+    git "$@"
+  fi
+}
+
+resolve_canton_ref() {
+  if [ -n "${CANTON_REF:-}" ]; then return; fi
+  if canton_is_default_repo "$CANTON_REPO_URL"; then CANTON_REF="$CANTON_DEFAULT_REF"; return; fi
+  log "no CANTON_REF given — resolving HEAD of $CANTON_REPO_URL (git ls-remote)…"
+  CANTON_REF="$(git_auth ls-remote "$CANTON_REPO_URL" HEAD | awk 'NR==1 {print $1}')" || true
+  [[ "$CANTON_REF" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "build-template: could not resolve HEAD of $CANTON_REPO_URL (no access? set GIT_TOKEN or CANTON_REF)" >&2; exit 1; }
+}
 
 PROXY_ARGS=(
   --build-arg HTTP_PROXY="${HTTP_PROXY:-${http_proxy:-}}"
@@ -120,9 +157,13 @@ case "$TARGET" in
     reclaim "$BASE_TAG"
     ;;
   canton)
-    OUTFILE="canton-ready.tar"
+    OUTFILE="$TEMPLATE.tar"
+    resolve_canton_ref
+    log "template '$TEMPLATE' from $CANTON_REPO_URL @ $CANTON_REF$([ -n "$GIT_TOKEN" ] && echo ' (authenticated, token passed as a build secret)')"
+    SECRET_ARGS=(); [ -n "$GIT_TOKEN" ] && SECRET_ARGS=(--secret id=git_token,env=GIT_TOKEN)
     oci_build_from_base "$HERE/docker/canton-ready.Dockerfile" "$CANTON_TAG" "$OUT_DIR/$OUTFILE" \
-      --build-arg CANTON_REPO="$CANTON_REPO" --build-arg CANTON_REF="$CANTON_REF"
+      --build-arg CANTON_REPO="$CANTON_REPO_URL" --build-arg CANTON_REF="$CANTON_REF" \
+      ${SECRET_ARGS[@]+"${SECRET_ARGS[@]}"}
     ;;
   *) echo "unknown target '$TARGET' (use: base | canton)" >&2; exit 2 ;;
 esac
@@ -131,5 +172,5 @@ cat <<MSG
 
 [build-template] done. Now, on the HOST:
   sbx template load "$OUT_DIR/$OUTFILE"
-  scripts/create-canton.sh <branch>
+  $( [ "$TARGET" = canton ] && ! canton_is_default_repo "$CANTON_REPO_URL" && echo "CANTON_REPO_URL=$CANTON_REPO_URL ")scripts/create-canton.sh <branch>
 MSG

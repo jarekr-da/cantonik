@@ -11,8 +11,9 @@
 #
 # Env overrides:
 #   CANTON_REPO_URL  default https://github.com/digital-asset/canton (set for the closed-source repo)
-#   TEMPLATE         sbx template, default canton-ready (build: scripts/build-template.sh canton,
-#                    then: sbx template load workspace/canton-ready.tar)
+#   TEMPLATE         sbx template; default derived from the URL: canton-ready for OSS, else
+#                    canton-ready-<owner>-<repo> (build: [CANTON_REPO_URL=…] scripts/build-template.sh canton,
+#                    then sbx template load workspace/<template>.tar)
 #   WORKSPACE        where host clones live, default <repo>/workspace
 #   GIT_USER_NAME / GIT_USER_EMAIL   configured inside the sandbox if set
 set -euo pipefail
@@ -22,8 +23,10 @@ BRANCH="$1"
 case "$BRANCH" in ""|-*|*[!A-Za-z0-9._/-]*) echo "create-canton: invalid branch name '$BRANCH'" >&2; exit 1;; esac
 
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CANTON_REPO_URL="${CANTON_REPO_URL:-https://github.com/digital-asset/canton}"
-TEMPLATE="${TEMPLATE:-canton-ready}"
+# shellcheck source=lib-canton.sh
+. "$BASE_DIR/scripts/lib-canton.sh"
+CANTON_REPO_URL="${CANTON_REPO_URL:-$CANTON_DEFAULT_REPO_URL}"
+TEMPLATE="${TEMPLATE:-$(canton_template_for_url "$CANTON_REPO_URL")}"
 WORKSPACE="${WORKSPACE:-$BASE_DIR/workspace}"
 SLUG="${BRANCH//\//-}"                 # feature/x -> feature-x (usable in dir and sandbox names)
 SANDBOX="canton-$SLUG"
@@ -42,7 +45,7 @@ fi
 
 if ! sbx template list 2>/dev/null | grep -qwF "$TEMPLATE"; then
   echo "create-canton: sbx template '$TEMPLATE' is not loaded. Build and load it first:" >&2
-  echo "  $BASE_DIR/scripts/build-template.sh canton && sbx template load $WORKSPACE/canton-ready.tar" >&2
+  echo "  CANTON_REPO_URL=$CANTON_REPO_URL $BASE_DIR/scripts/build-template.sh canton && sbx template load $BASE_DIR/workspace/$TEMPLATE.tar" >&2
   exit 1
 fi
 

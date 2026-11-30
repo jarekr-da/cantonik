@@ -9,6 +9,7 @@
 # sandbox's small root disk is irrelevant.
 #
 # Build:  scripts/build-template.sh canton   ->  workspace/canton-ready.tar   (builds the base first)
+#         (CANTON_REPO_URL=<url> for another Canton repo -> its own template name; see lib-canton.sh)
 # Host:   sbx template load workspace/canton-ready.tar   (then scripts/create-canton.sh <branch>)
 #
 # canton uses a traditional (non-flake) nix expression: `.envrc` does `use nix ./shell.nix`, and
@@ -34,7 +35,7 @@ ARG CANTON_REF=eaa9e7a4bf48793acb35aba270b85a970afe6006
 USER root
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
-RUN <<'BASH'
+RUN --mount=type=secret,id=git_token <<'BASH'
 set -euxo pipefail
 
 # Nix + flakes are already installed by the base; just bring the daemon up for this layer.
@@ -50,7 +51,20 @@ for _ in $(seq 1 60); do [ -S /nix/var/nix/daemon-socket/socket ] && break; slee
 # is fetched via niv (nix/sources.json) as a tarball, allowed by nix's impure default evaluation.
 git init -q /opt/canton
 git -C /opt/canton remote add origin "$CANTON_REPO"
-git -C /opt/canton fetch -q --depth 1 origin "$CANTON_REF"
+# Private repo: authenticate with the optional BuildKit secret 'git_token' (docker build --secret
+# id=git_token,...). It is mounted only for this RUN, passed via an env-supplied http header (not the
+# remote URL / git config), and tracing is off so it never reaches the build log or a layer.
+if [ -s /run/secrets/git_token ]; then
+  set +x
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
+  GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$(cat /run/secrets/git_token)" | base64 -w0)"
+  export GIT_CONFIG_VALUE_0
+  git -C /opt/canton fetch -q --depth 1 origin "$CANTON_REF"
+  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+  set -x
+else
+  git -C /opt/canton fetch -q --depth 1 origin "$CANTON_REF"
+fi
 git -C /opt/canton -c advice.detachedHead=false checkout -q FETCH_HEAD
 ( cd /opt/canton && nix print-dev-env \
     --profile /nix/var/nix/profiles/canton-oss -f shell.nix >/dev/null )
