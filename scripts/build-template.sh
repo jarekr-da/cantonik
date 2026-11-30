@@ -140,7 +140,7 @@ oci_build_from_base() {
     docker buildx create --name "$BUILDER_NAME" --driver docker-container --driver-opt network=host
   fi
 
-  log "building $tag (FROM $BASE_TAG) -> OCI tar $out…"
+  log "building $tag (FROM $BASE_TAG) -> OCI tar ${out}…"
   docker buildx build -f "$dockerfile" "${PROXY_ARGS[@]}" \
     --builder "$BUILDER_NAME" -t "$tag" --build-arg BASE="$reg_base" "$@" \
     --output "type=oci,dest=$out" "$ctx"
