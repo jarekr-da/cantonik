@@ -11,7 +11,8 @@
 #
 # Env overrides:
 #   CANTON_REPO_URL  default https://github.com/digital-asset/canton (set for the closed-source repo)
-#   TEMPLATE         sbx template, default canton-ready (must already be loaded: sbx template list)
+#   TEMPLATE         sbx template, default canton-ready (build: scripts/build-template.sh canton,
+#                    then: sbx template load workspace/canton-ready.tar)
 #   WORKSPACE        where host clones live, default <repo>/workspace
 #   GIT_USER_NAME / GIT_USER_EMAIL   configured inside the sandbox if set
 set -euo pipefail
@@ -37,6 +38,12 @@ if sbx ls 2>/dev/null | awk 'NR>1 {print $1}' | grep -qxF "$SANDBOX"; then
   log "sandbox '$SANDBOX' exists — refreshing agent files and resuming"
   "$BASE_DIR/scripts/sync-agent-files.sh" "$SANDBOX" || log "WARN: agent file sync failed (is the sandbox running?)"
   exec sbx run --name "$SANDBOX"
+fi
+
+if ! sbx template list 2>/dev/null | grep -qwF "$TEMPLATE"; then
+  echo "create_canton: sbx template '$TEMPLATE' is not loaded. Build and load it first:" >&2
+  echo "  $BASE_DIR/scripts/build-template.sh canton && sbx template load $WORKSPACE/canton-ready.tar" >&2
+  exit 1
 fi
 
 if [ -d "$CLONE_DIR/.git" ]; then

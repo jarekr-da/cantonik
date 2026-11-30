@@ -132,7 +132,7 @@ headless query you can `lnav -i canton.lnav.json` once.)
 
 ## Git & PRs
 
-Push and open PRs against the upstream **`digital-asset/canton`** remote — not sbx-templates. In
+Push and open PRs against the upstream **`digital-asset/canton`** remote — not the cantonik wrapper repo. In
 `--clone` mode your commits live in the container until you push, so push early
 (`git push -u origin <branch>` first time). `main` merges are squash-merged with a descriptive
 message; keep the PR title/description useful to reviewers and reference related issues (`closes #42`).

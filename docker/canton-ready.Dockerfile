@@ -1,0 +1,80 @@
+# syntax=docker/dockerfile:1
+#
+# canton-ready — the template for digital-asset/canton (the OSS Canton repo). The generic
+# `nix-direnv-sandbox` base with canton's PINNED OSS nix dev-shell closure baked into /nix as
+# read-only layers. All canton-specific content lives ONLY in this layer; the public base
+# (nix-direnv-sandbox) has none of it.
+#
+# Because /nix rides in read-only image layers it never touches the 20G writable overlay, so the
+# sandbox's small root disk is irrelevant.
+#
+# Build:  scripts/build-template.sh canton   ->  workspace/canton-ready.tar   (builds the base first)
+# Host:   sbx template load workspace/canton-ready.tar   (then scripts/create_canton.sh <branch>)
+#
+# canton uses a traditional (non-flake) nix expression: `.envrc` does `use nix ./shell.nix`, and
+# `shell.nix` pulls nixpkgs via niv (nix/sources.{nix,json}). We realize that SAME dev shell with
+# `nix print-dev-env -f shell.nix`, so the baked store is byte-identical to a normal canton dev shell.
+# The --profile roots the closure as a gc-root so `nix store gc` can't reclaim it and it stays baked.
+
+ARG BASE=nix-direnv-sandbox:latest
+FROM ${BASE}
+
+# Build-time proxy (CONNECT tunnel → no MITM CA needed). Not baked into the runtime image.
+ARG HTTP_PROXY=
+ARG HTTPS_PROXY=
+ARG NO_PROXY=
+ENV HTTP_PROXY=${HTTP_PROXY} HTTPS_PROXY=${HTTPS_PROXY} NO_PROXY=${NO_PROXY} \
+    http_proxy=${HTTP_PROXY} https_proxy=${HTTPS_PROXY} no_proxy=${NO_PROXY}
+
+# Which canton commit to bake. shell.nix + nix/sources.json under this ref pin everything.
+# Full 40-char SHA — `git fetch origin <ref>` rejects an abbreviated SHA ("couldn't find remote ref").
+ARG CANTON_REPO=https://github.com/digital-asset/canton
+ARG CANTON_REF=eaa9e7a4bf48793acb35aba270b85a970afe6006
+
+USER root
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+
+RUN <<'BASH'
+set -euxo pipefail
+
+# Nix + flakes are already installed by the base; just bring the daemon up for this layer.
+. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+/nix/var/nix/profiles/default/bin/nix-daemon >/tmp/nix-daemon.log 2>&1 &
+dpid=$!
+for _ in $(seq 1 60); do [ -S /nix/var/nix/daemon-socket/socket ] && break; sleep 1; done
+[ -S /nix/var/nix/daemon-socket/socket ] || { cat /tmp/nix-daemon.log; exit 1; }
+
+# Clone canton at the pinned ref and realize the OSS dev-shell closure the way canton's .envrc does
+# (`use nix ./shell.nix`). --profile roots it as a gcroot so it survives `nix store gc` and stays
+# baked in the image. `-f shell.nix` selects canton's traditional (non-flake) expression; its nixpkgs
+# is fetched via niv (nix/sources.json) as a tarball, allowed by nix's impure default evaluation.
+git init -q /opt/canton
+git -C /opt/canton remote add origin "$CANTON_REPO"
+git -C /opt/canton fetch -q --depth 1 origin "$CANTON_REF"
+git -C /opt/canton -c advice.detachedHead=false checkout -q FETCH_HEAD
+( cd /opt/canton && nix print-dev-env \
+    --profile /nix/var/nix/profiles/canton-oss -f shell.nix >/dev/null )
+rm -rf /opt/canton
+
+kill "$dpid" 2>/dev/null || true
+wait "$dpid" 2>/dev/null || true
+rm -f /nix/var/nix/daemon-socket/socket
+BASH
+
+# Record the baked canton ref so tooling can detect when a sandbox's cloned checkout has drifted from
+# the template's warm nix cache (a marker for spotting a slower first build). Drift is not an error — the dev shell self-heals by realizing the delta from the caches.
+RUN echo "$CANTON_REF" > /etc/canton-ready.ref
+
+# Bake canton build guidance into the runtime user's memory (~/.claude/CLAUDE.md) so every
+# canton-ready sandbox has it, including `sbx run --clone` where the cloned repo carries no project
+# CLAUDE.md. Source of truth is claude/CLAUDE.md in the cantonik repo; build-template.sh stages it
+# into the build context as CLAUDE.md. scripts/sync-agent-files.sh overwrites it at runtime, so this
+# baked copy is only a fallback for sandboxes created without cantonik.
+COPY --chown=agent:agent CLAUDE.md /home/agent/.claude/CLAUDE.md
+
+# Don't bake the build-time proxy into the runtime image.
+ENV HTTP_PROXY= HTTPS_PROXY= NO_PROXY= http_proxy= https_proxy= no_proxy=
+
+# Restore the runtime user/dir (entrypoint + cmd are inherited from the base).
+USER agent
+WORKDIR /home/agent/workspace
