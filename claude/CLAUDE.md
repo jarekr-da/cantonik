@@ -155,7 +155,9 @@ over grep for Scala semantics: `glob-search`/`typed-glob-search` (find a symbol 
 `list-modules`, `compile-file`/`compile-module`, `test`. Pass `module` (a build target from
 `list-modules`, e.g. `ledger-api-core`) to scope a query.
 
-- **Per-clone setup (once, and after build changes such as new modules or dependencies):** run
+- **Per-clone setup** is started in the background by `create-canton.sh` on the host (log:
+  `/tmp/canton-metals-setup.log`; it also installs `cs`/`metals-mcp` on first use). **Run it yourself if it
+  hasn't finished/was skipped, and after build changes such as new modules or dependencies:** run
   `canton-metals-setup` in the repo root (writes gitignored `project/metals.sbt` with sbt-bloop
   2.1.2 and runs `sbt --client bloopInstall`, about 2 min), then reconnect the server via `/mcp`.
   Without `.bloop/` the wrapper exits immediately with that hint.

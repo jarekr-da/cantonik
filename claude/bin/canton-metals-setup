@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# One-time (per clone) preparation for the Metals MCP server in a canton sandbox:
+#   0. installs coursier (cs) and metals-mcp into the home dir if missing (needs repo1.maven.org and github.com),
+#   1. builds the proxy-CA truststore (`jvm-trust-proxy-ca`, from the template),
+#   2. writes project/metals.sbt (sbt-bloop plugin; gitignored in canton),
+#   3. exports the build to .bloop/ via `sbt --client bloopInstall`.
+# Re-run after build changes (new modules / dependencies). Takes ~2 min on a warm sbt server.
+set -euo pipefail
+
+ws="${1:-$PWD}"
+cd "$ws"
+[ -f build.sbt ] || { echo "canton-metals-setup: no build.sbt in $ws" >&2; exit 1; }
+
+# metals_version and sbt_bloop_version must match (metals-mcp 1.6.9 bundles sbt-bloop 2.1.2): bump together.
+metals_version="${METALS_VERSION:-1.6.9}"
+sbt_bloop_version="2.1.2"
+export PATH="$HOME/.local/bin:$HOME/.local/share/coursier/bin:$PATH"
+
+if ! command -v metals-mcp >/dev/null 2>&1; then
+  if ! command -v cs >/dev/null 2>&1; then
+    echo "Installing coursier (cs) -> ~/.local/bin/cs"
+    mkdir -p "$HOME/.local/bin"
+    case "$(uname -m)" in aarch64|arm64) arch=aarch64 ;; *) arch=x86_64 ;; esac
+    curl -fsSL "https://github.com/coursier/coursier/releases/latest/download/cs-$arch-pc-linux.gz" | gzip -d > "$HOME/.local/bin/cs"
+    chmod +x "$HOME/.local/bin/cs"
+  fi
+  echo "Installing metals-mcp $metals_version"
+  # the JVM-based parts of cs need to trust the sandbox proxy CA
+  truststore_for_cs="$(direnv exec . jvm-trust-proxy-ca)"
+  JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=$truststore_for_cs -Djavax.net.ssl.trustStorePassword=changeit" \
+    direnv exec . cs install "metals-mcp:$metals_version"
+fi
+
+truststore="$(direnv exec . jvm-trust-proxy-ca)"
+
+plugin_line="addSbtPlugin(\"ch.epfl.scala\" % \"sbt-bloop\" % \"$sbt_bloop_version\")"
+if ! grep -qF "$plugin_line" project/metals.sbt 2>/dev/null; then
+  if [ -f project/metals.sbt ]; then
+    echo "Replacing project/metals.sbt (previous content below):"
+    sed 's/^/  | /' project/metals.sbt
+  fi
+  cat > project/metals.sbt <<EOF
+// format: off
+// DO NOT EDIT! This file is auto-generated.
+
+// This file enables sbt-bloop to create bloop config files.
+
+$plugin_line
+
+// format: on
+EOF
+fi
+
+export SBT_OPTS="-Xmx8G -Djavax.net.ssl.trustStore=$truststore -Djavax.net.ssl.trustStorePassword=changeit"
+mkdir -p .build-logs
+# `reload` picks up a newly written metals.sbt on an already-running sbt server.
+direnv exec . bash -c 'set -o pipefail; sbt --client "reload; set Global / bloopExportJarClassifiers := Some(Set(\"sources\")); bloopInstall" 2>&1 | tee .build-logs/bloopinstall.log'
+echo "canton-metals-setup: done ($(ls .bloop/*.json | wc -l) bloop project files)"

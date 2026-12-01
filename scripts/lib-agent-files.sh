@@ -10,6 +10,7 @@
 # have the same date — that is what makes dates usable as the "who changed last" signal.
 #
 # Mapping (sandbox ~/.claude <-> repo): CLAUDE.md <-> claude/CLAUDE.md, statusline.sh <-> claude/statusline.sh,
+# bin/<name> <-> ~/.local/bin/<name> (only the names present in claude/bin, e.g. the Metals MCP launchers).
 # agents/** <-> ~/.claude/agents/**. skills/** <-> <clone>/.claude/skills/** (NOT ~/.claude/skills: in a sandbox
 # that is a read-only host mount); the clone dir is workspace/<sandbox> (override: AGENT_PROJECT_DIR) and
 # .claude/ is added to its .git/info/exclude.
@@ -27,7 +28,7 @@ die()  { printf '\033[1;31m[%s]\033[0m ERROR: %s\n' "${LOG_TAG:-agent-files}" "$
 # sandbox-relative path -> repo-relative path
 host_rel() {
   case "$1" in
-    CLAUDE.md|statusline.sh) printf 'claude/%s' "$1" ;;
+    CLAUDE.md|statusline.sh|bin/*) printf 'claude/%s' "$1" ;;
     *) printf '%s' "$1" ;;
   esac
 }
@@ -61,8 +62,11 @@ agent_sync() {
   sbx exec "$SANDBOX" test -d "$PROJ/.git" 2>/dev/null || SKILLS_OK=0
   if [ "$SKILLS_OK" = 0 ]; then warn "no git checkout at '$PROJ' in the sandbox — skills skipped (set AGENT_PROJECT_DIR to the project dir)."; fi
 
-  python3 -I "$PY" list --files-root "$BASE_DIR/claude" --agents-root "$BASE_DIR/agents" --skills-root "$BASE_DIR/skills" > "$tmp/host.tsv"
-  sbx exec -i "$SANDBOX" bash -c 'python3 - list --files-root "$HOME/.claude" --agents-root "$HOME/.claude/agents" --skills-root "$1/.claude/skills"' _ "$PROJ" < "$PY" > "$tmp/sb.tsv" \
+  local binnames=""
+  if [ -d "$BASE_DIR/claude/bin" ]; then binnames="$(cd "$BASE_DIR/claude/bin" && ls -1 | paste -sd, -)"; fi
+  python3 -I "$PY" list --files-root "$BASE_DIR/claude" --agents-root "$BASE_DIR/agents" --skills-root "$BASE_DIR/skills" \
+    --bin-root "$BASE_DIR/claude/bin" --bin-names "$binnames" > "$tmp/host.tsv"
+  sbx exec -i "$SANDBOX" bash -c 'python3 - list --files-root "$HOME/.claude" --agents-root "$HOME/.claude/agents" --skills-root "$1/.claude/skills" --bin-root "$HOME/.local/bin" --bin-names "$2"' _ "$PROJ" "$binnames" < "$PY" > "$tmp/sb.tsv" \
     || die "can't list files in '$SANDBOX' (is it running? sbx ls)"
 
   plan="$tmp/plan.tsv"
@@ -89,6 +93,7 @@ agent_sync() {
       # statusLine entry in settings.json (idempotent, keeps other settings)
       sbx exec -i "$SANDBOX" python3 - < "$BASE_DIR/claude/install-statusline.py" || warn "statusline settings merge failed"
     fi
+    if [ "$MODE" != pull ]; then agent_register_mcp; fi
     log "pulled $n_pull, pushed $n_push file(s) ($SANDBOX)."
     if [ "$n_pull" -gt 0 ]; then log "host repo changed — review with: git -C $BASE_DIR diff   (then commit)"; fi
   fi
@@ -96,6 +101,19 @@ agent_sync() {
     warn "conflicts were skipped (see above): resolve by hand (e.g. edit one side, then re-run), or run push/pull with --force."
     return 2
   fi
+}
+
+# Register the Metals MCP launcher (claude/bin/metals-mcp-canton) with Claude Code at user scope, once.
+agent_register_mcp() {
+  [ -f "$BASE_DIR/claude/bin/metals-mcp-canton" ] || return 0
+  local out
+  out="$(sbx exec "$SANDBOX" bash -c '
+    [ -x "$HOME/.local/bin/metals-mcp-canton" ] || exit 0
+    command -v claude >/dev/null 2>&1 || exit 0
+    claude mcp get metals >/dev/null 2>&1 && exit 0
+    claude mcp add --scope user metals -- "$HOME/.local/bin/metals-mcp-canton" >/dev/null && echo ADDED' 2>&1)" \
+    || { warn "could not register the Metals MCP server in '$SANDBOX' (claude mcp add failed): $out"; return 0; }
+  case "$out" in *ADDED*) log "Metals MCP registered with Claude Code in '$SANDBOX' (user scope)" ;; esac
 }
 
 agent_print_plan() {
@@ -109,7 +127,7 @@ agent_print_plan() {
 }
 
 # Remote prelude: maps a ~/.claude-layout path to its real place in the sandbox. $1 of the remote shell = project dir.
-REMOTE_PRE='P="$1"; sbp() { case "$1" in skills/*) printf "%s/.claude/%s" "$P" "$1";; *) printf "%s/.claude/%s" "$HOME" "$1";; esac; };'
+REMOTE_PRE='P="$1"; sbp() { case "$1" in skills/*) printf "%s/.claude/%s" "$P" "$1";; bin/*) printf "%s/.local/%s" "$HOME" "$1";; *) printf "%s/.claude/%s" "$HOME" "$1";; esac; };'
 
 agent_apply_pull() {   # $1 tmp, $2 timestamp: sandbox -> host
   local tmp="$1" ts="$2" rel hp
