@@ -10,8 +10,30 @@ and no project CLAUDE.md is present. It targets the OSS repo
 ```bash
 direnv allow                                        # approves .envrc — required on every fresh clone
 direnv exec . bash -c \
-  'set -o pipefail; export SBT_OPTS="-Xmx8G"; mkdir -p .build-logs; stdbuf -oL -eL sbt --client compile 2>&1 | tee .build-logs/compile.log'
+  'set -o pipefail; export SBT_OPTS="-Xmx8G -Djavax.net.ssl.trustStore=$HOME/.config/canton/truststore.jks -Djavax.net.ssl.trustStorePassword=changeit"; mkdir -p .build-logs; stdbuf -oL -eL sbt --client compile 2>&1 | tee .build-logs/compile.log'
 ```
+
+Use this same `SBT_OPTS` (heap + truststore) for **every** sbt invocation below, not just compile.
+
+### Sandbox prerequisites (check before the first build)
+
+1. **nix daemon must be running.** If `[ -S /nix/var/nix/daemon-socket/socket ]` fails, direnv errors
+   with `opening lock file "/nix/var/nix/db/big-lock": Permission denied` and the toolchain is missing.
+   Start it: `sudo -n sh -c 'nohup /nix/var/nix/profiles/default/bin/nix-daemon >/tmp/nix-daemon.log 2>&1 &'`
+2. **JVM must trust the sandbox proxy CA.** HTTPS goes through `gateway.docker.internal:3128`, which
+   re-signs TLS with a "Docker Sandboxes Proxy CA" (`/usr/local/share/ca-certificates/proxy-ca.crt`).
+   The nix JDK's own `cacerts` lacks it, so sbt downloads (e.g. `ThisBuild / z3Install`) fail with
+   `PKIX path building failed`. If `~/.config/canton/truststore.jks` is missing, create it:
+   ```bash
+   direnv exec . bash -c 'JH=$(dirname $(dirname $(readlink -f $(which java)))); mkdir -p ~/.config/canton;
+     cp $JH/lib/security/cacerts ~/.config/canton/truststore.jks; chmod u+w ~/.config/canton/truststore.jks;
+     keytool -importcert -noprompt -alias sbx-proxy-ca -file /usr/local/share/ca-certificates/proxy-ca.crt \
+       -keystore ~/.config/canton/truststore.jks -storepass changeit'
+   ```
+   Never disable certificate verification instead. If an sbt server was already started without the
+   truststore, `sbt --client shutdown` first.
+3. **Check sbt's real exit status** (`set -o pipefail`, no trailing `| tail`) — a piped wrapper can
+   report exit 0 while the build failed.
 
 Use `direnv exec . bash -c '...'` — not `direnv exec . sbt ...` directly, and never `nix develop`
 directly. Do not check `which sbt`. Do not skip `direnv allow`.
