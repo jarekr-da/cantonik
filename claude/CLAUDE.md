@@ -13,6 +13,31 @@ direnv exec . bash -c \
   'set -o pipefail; export SBT_OPTS="-Xmx8G -Djavax.net.ssl.trustStore=$(jvm-trust-proxy-ca) -Djavax.net.ssl.trustStorePassword=changeit"; mkdir -p .build-logs; stdbuf -oL -eL sbt --client compile 2>&1 | tee .build-logs/compile.log'
 ```
 
+Use this same `SBT_OPTS` (heap + truststore) for **every** sbt invocation below, not just compile.
+
+### Sandbox prerequisites (check before the first build)
+
+1. **nix daemon must be running** (the template starts it at boot and from each shell via `nix-daemon-ensure`).
+   If `[ -S /nix/var/nix/daemon-socket/socket ]` fails, direnv errors with
+   `opening lock file "/nix/var/nix/db/big-lock": Permission denied` and the toolchain is missing.
+   Run `nix-daemon-ensure`; on an older image start it by hand:
+   `sudo -n sh -c 'nohup /nix/var/nix/profiles/default/bin/nix-daemon >/tmp/nix-daemon.log 2>&1 &'`
+2. **JVM must trust the sandbox proxy CA.** HTTPS goes through `gateway.docker.internal:3128`, which
+   re-signs TLS with a "Docker Sandboxes Proxy CA" (`/usr/local/share/ca-certificates/proxy-ca.crt`).
+   The nix JDK's own `cacerts` lacks it, so sbt downloads (e.g. `ThisBuild / z3Install`) fail with
+   `PKIX path building failed`. `jvm-trust-proxy-ca` (see below) builds the truststore. If that helper is
+   missing (old image), build one by hand and use its path instead of `$(jvm-trust-proxy-ca)`:
+   ```bash
+   direnv exec . bash -c 'JH=$(dirname $(dirname $(readlink -f $(which java)))); mkdir -p ~/.config/canton;
+     cp $JH/lib/security/cacerts ~/.config/canton/truststore.jks; chmod u+w ~/.config/canton/truststore.jks;
+     keytool -importcert -noprompt -alias sbx-proxy-ca -file /usr/local/share/ca-certificates/proxy-ca.crt \
+       -keystore ~/.config/canton/truststore.jks -storepass changeit'
+   ```
+   Never disable certificate verification instead. If an sbt server was already started without the
+   truststore, `sbt --client shutdown` first.
+3. **Check sbt's real exit status** (`set -o pipefail`, no trailing `| tail`) — a piped wrapper can
+   report exit 0 while the build failed.
+
 Use `direnv exec . bash -c '...'` — not `direnv exec . sbt ...` directly, and never `nix develop`
 directly. Do not check `which sbt`. Do not skip `direnv allow`.
 
@@ -120,6 +145,35 @@ conventions:
 - **After changing endpoints, regenerate the OpenAPI/AsyncAPI docs and run the golden-file test**
   `*JsonApiReferenceDocsTest`, plus `*OpenapiTypesTest` and any `*ProtocolConvertersTest`. URL/query
   params are `kebab-case`, JSON fields `camelCase`; avoid the legacy `Js` prefix for new classes.
+
+## Metals MCP (code navigation)
+
+A standalone Metals MCP server (`metals-mcp` 1.6.9 via coursier) is registered at user scope as
+`metals` (command `~/.local/bin/metals-mcp-canton`, stdio, **Bloop** build server). Prefer its tools
+over grep for Scala semantics: `glob-search`/`typed-glob-search` (find a symbol by simple name),
+`inspect` (members/signatures by FQCN), `get-docs`, `get-usages`, `get-source`, `find-dep`,
+`list-modules`, `compile-file`/`compile-module`, `test`. Pass `module` (a build target from
+`list-modules`, e.g. `ledger-api-core`) to scope a query.
+
+- **Per-clone setup (once, and after build changes such as new modules or dependencies):** run
+  `canton-metals-setup` in the repo root (writes gitignored `project/metals.sbt` with sbt-bloop
+  2.1.2 and runs `sbt --client bloopInstall`, about 2 min), then reconnect the server via `/mcp`.
+  Without `.bloop/` the wrapper exits immediately with that hint.
+- **Search works right after startup** (~25 s to index). **Usages and other compiler-backed answers
+  need Bloop to have compiled the module first** (`compile-module`); before that `get-usages`
+  returns an empty result rather than an error, so don't read emptiness as "no usages".
+- **Bloop compile is not the authoritative build:** it can't load canton's custom Wartremover rules
+  (`load failure warts = (com.digitalasset.canton.DiscardedFuture ... not found)` in the log), so a
+  clean `compile-module` can still fail under sbt. Use Metals compile for fast feedback only and
+  verify with `sbt --client <project>/compile` before calling work done.
+- **Why Bloop, not sbt BSP:** `metals-mcp` aborts if build import takes more than 2 minutes (hard-coded in
+  `StandaloneMcpService.start`); canton's sbt `buildTarget/sources` alone takes ~2.5 min. If
+  `.metals/metals.log` shows `Connected to Build server: sbt` followed by
+  `Fatal error in MCP server ... Future timed out after [2 minutes]`, Metals remembered sbt BSP as
+  the chosen server: delete `.metals/` (gitignored cache), re-run `canton-metals-setup` (an sbt-BSP
+  connection also rewrites `project/metals.sbt` to sbt-metals, dropping sbt-bloop) and reconnect.
+- Bloop runs its own JVM (`-Xmx8G`) next to the sbt server (8G); one Metals instance per checkout.
+  Logs: `.metals/metals.log`.
 
 ## Reading logs (canton, build)
 
