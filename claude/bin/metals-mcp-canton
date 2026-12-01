@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Stdio launcher for the standalone Metals MCP server (metals-mcp, installed via coursier)
+# in a canton sandbox. Loads the project env through direnv (nix JDK + sbt) and uses Bloop:
+# metals-mcp gives up if build-target discovery takes > 2 min (hard-coded), which sbt BSP
+# never meets on canton, while Bloop reads the pre-exported .bloop/*.json in seconds.
+# Prerequisite: `sbt bloopInstall` with project/metals.sbt (see ~/.claude/CLAUDE.md).
+# Only stderr is used for diagnostics: stdout carries the MCP protocol.
+set -euo pipefail
+
+ws="${1:-$PWD}"
+cd "$ws"
+if [ ! -f build.sbt ]; then
+  echo "metals-mcp-canton: no build.sbt in $ws" >&2
+  exit 1
+fi
+if [ ! -d .bloop ]; then
+  echo "metals-mcp-canton: no .bloop/ in $ws - run sbt bloopInstall first" >&2
+  exit 1
+fi
+
+# Metals and the Bloop server it starts download artifacts through the sandbox proxy.
+truststore="$HOME/.config/canton/truststore.jks"
+export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -Djavax.net.ssl.trustStore=$truststore -Djavax.net.ssl.trustStorePassword=changeit"
+exec direnv exec . "$HOME/.local/share/coursier/bin/metals-mcp" \
+  --workspace "$ws" --transport stdio \
+  --bloop-jvm-properties -Xmx8G,-Xss4m
