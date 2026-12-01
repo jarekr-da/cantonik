@@ -1,0 +1,8 @@
+{
+  "metals": {
+    "args": [],
+    "command": "${HOME}/.local/bin/metals-mcp-canton",
+    "env": {},
+    "type": "stdio"
+  }
+}

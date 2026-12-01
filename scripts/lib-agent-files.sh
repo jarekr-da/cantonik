@@ -93,27 +93,57 @@ agent_sync() {
       # statusLine entry in settings.json (idempotent, keeps other settings)
       sbx exec -i "$SANDBOX" python3 - < "$BASE_DIR/claude/install-statusline.py" || warn "statusline settings merge failed"
     fi
-    if [ "$MODE" != pull ]; then agent_register_mcp; fi
     log "pulled $n_pull, pushed $n_push file(s) ($SANDBOX)."
     if [ "$n_pull" -gt 0 ]; then log "host repo changed — review with: git -C $BASE_DIR diff   (then commit)"; fi
   fi
+  agent_mcp_sync "$tmp" || nfail=1
   if [ "$nfail" = 1 ]; then
     warn "conflicts were skipped (see above): resolve by hand (e.g. edit one side, then re-run), or run push/pull with --force."
     return 2
   fi
 }
 
-# Register the Metals MCP launcher (claude/bin/metals-mcp-canton) with Claude Code at user scope, once.
-agent_register_mcp() {
-  [ -f "$BASE_DIR/claude/bin/metals-mcp-canton" ] || return 0
-  local out
-  out="$(sbx exec "$SANDBOX" bash -c '
-    [ -x "$HOME/.local/bin/metals-mcp-canton" ] || exit 0
-    command -v claude >/dev/null 2>&1 || exit 0
-    claude mcp get metals >/dev/null 2>&1 && exit 0
-    claude mcp add --scope user metals -- "$HOME/.local/bin/metals-mcp-canton" >/dev/null && echo ADDED' 2>&1)" \
-    || { warn "could not register the Metals MCP server in '$SANDBOX' (claude mcp add failed): $out"; return 0; }
-  case "$out" in *ADDED*) log "Metals MCP registered with Claude Code in '$SANDBOX' (user scope)" ;; esac
+# MCP servers (user scope): ~/.claude.json "mcpServers" in the sandbox <-> claude/mcp-servers.json in the repo.
+# Only that one key is ever touched (the rest of ~/.claude.json is Claude Code's own state). Pushes go through
+# `claude mcp add-json --scope user` (the official writer; safe while Claude runs). Entries have no dates, so a
+# differing entry is a conflict unless --force. ${HOME} in the repo file is expanded per sandbox. Entries with
+# literal secrets are never copied into the repo. $1 = tmp dir. Returns 2 if there were conflicts.
+agent_mcp_sync() {
+  local tmp="$1" mf="$BASE_DIR/claude/mcp-servers.json" act name why rc=0 home n_push=0 n_pull=0
+  [ -f "$mf" ] && cp "$mf" "$tmp/mcp-host.json" || echo '{}' > "$tmp/mcp-host.json"
+  sbx exec -i "$SANDBOX" python3 - mcp-get < "$PY" > "$tmp/mcp-sb.json" 2>/dev/null || { warn "can't read MCP servers from '$SANDBOX' — MCP sync skipped"; return 0; }
+  local pargs=(mcp-plan --host "$tmp/mcp-host.json" --sandbox "$tmp/mcp-sb.json" --mode "$MODE" --repo "$BASE_DIR")
+  if [ "$FORCE" = 1 ]; then pargs+=(--force); fi
+  python3 -I "$PY" "${pargs[@]}" > "$tmp/mcp-plan.tsv"
+
+  while IFS=$'\t' read -r act name why; do
+    case "$act" in same|ignore) continue ;; esac
+    printf '  %-8s mcp:%s%s\n' "$act" "$name" "${why:+  ($why)}"
+    case "$act" in conflict) rc=2 ;; push) n_push=$((n_push+1)) ;; pull) n_pull=$((n_pull+1)) ;; esac
+  done < "$tmp/mcp-plan.tsv"
+  if [ "$DRY" = 1 ] || [ $((n_push + n_pull)) = 0 ]; then return $rc; fi
+
+  # pull: write the new/changed servers into the repo file
+  local pulls; pulls="$(awk -F'\t' '$1=="pull"{print $2}' "$tmp/mcp-plan.tsv" | paste -sd, -)"
+  if [ -n "$pulls" ]; then
+    python3 -I "$PY" mcp-apply-pull --repo-file "$mf" --sandbox "$tmp/mcp-sb.json" --names "$pulls"
+    log "MCP servers added to claude/mcp-servers.json: $pulls — review and commit."
+  fi
+  # push: (re)register via the claude CLI inside the sandbox
+  local pushes; pushes="$(awk -F'\t' '$1=="push"{print $2}' "$tmp/mcp-plan.tsv" | paste -sd, -)"
+  if [ -n "$pushes" ]; then
+    home="$(sbx exec "$SANDBOX" bash -c 'printf %s "$HOME"')"
+    python3 -I "$PY" mcp-emit --host "$tmp/mcp-host.json" --names "$pushes" --home "$home" > "$tmp/mcp-emit.tsv"
+    while IFS=$'\t' read -r name why; do   # why = the JSON here
+      sbx exec "$SANDBOX" bash -c '
+        command -v claude >/dev/null 2>&1 || { echo "claude CLI not found" >&2; exit 1; }
+        claude mcp remove --scope user "$1" >/dev/null 2>&1 || true
+        claude mcp add-json --scope user "$1" "$2" >/dev/null' _ "$name" "$why" \
+        && log "MCP server '$name' registered in '$SANDBOX' (user scope)" \
+        || warn "could not register MCP server '$name' in '$SANDBOX'"
+    done < "$tmp/mcp-emit.tsv"
+  fi
+  return $rc
 }
 
 agent_print_plan() {
