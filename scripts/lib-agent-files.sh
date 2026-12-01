@@ -10,6 +10,7 @@
 # have the same date — that is what makes dates usable as the "who changed last" signal.
 #
 # Mapping (sandbox ~/.claude <-> repo): CLAUDE.md <-> claude/CLAUDE.md, statusline.sh <-> claude/statusline.sh,
+# bin/<name> <-> ~/.local/bin/<name> (only the names present in claude/bin, e.g. the Metals MCP launchers).
 # agents/** <-> ~/.claude/agents/**. skills/** <-> <clone>/.claude/skills/** (NOT ~/.claude/skills: in a sandbox
 # that is a read-only host mount); the clone dir is workspace/<sandbox> (override: AGENT_PROJECT_DIR) and
 # .claude/ is added to its .git/info/exclude.
@@ -27,7 +28,7 @@ die()  { printf '\033[1;31m[%s]\033[0m ERROR: %s\n' "${LOG_TAG:-agent-files}" "$
 # sandbox-relative path -> repo-relative path
 host_rel() {
   case "$1" in
-    CLAUDE.md|statusline.sh) printf 'claude/%s' "$1" ;;
+    CLAUDE.md|statusline.sh|bin/*) printf 'claude/%s' "$1" ;;
     *) printf '%s' "$1" ;;
   esac
 }
@@ -61,8 +62,11 @@ agent_sync() {
   sbx exec "$SANDBOX" test -d "$PROJ/.git" 2>/dev/null || SKILLS_OK=0
   if [ "$SKILLS_OK" = 0 ]; then warn "no git checkout at '$PROJ' in the sandbox — skills skipped (set AGENT_PROJECT_DIR to the project dir)."; fi
 
-  python3 -I "$PY" list --files-root "$BASE_DIR/claude" --agents-root "$BASE_DIR/agents" --skills-root "$BASE_DIR/skills" > "$tmp/host.tsv"
-  sbx exec -i "$SANDBOX" bash -c 'python3 - list --files-root "$HOME/.claude" --agents-root "$HOME/.claude/agents" --skills-root "$1/.claude/skills"' _ "$PROJ" < "$PY" > "$tmp/sb.tsv" \
+  local binnames=""
+  if [ -d "$BASE_DIR/claude/bin" ]; then binnames="$(cd "$BASE_DIR/claude/bin" && ls -1 | paste -sd, -)"; fi
+  python3 -I "$PY" list --files-root "$BASE_DIR/claude" --agents-root "$BASE_DIR/agents" --skills-root "$BASE_DIR/skills" \
+    --bin-root "$BASE_DIR/claude/bin" --bin-names "$binnames" > "$tmp/host.tsv"
+  sbx exec -i "$SANDBOX" bash -c 'python3 - list --files-root "$HOME/.claude" --agents-root "$HOME/.claude/agents" --skills-root "$1/.claude/skills" --bin-root "$HOME/.local/bin" --bin-names "$2"' _ "$PROJ" "$binnames" < "$PY" > "$tmp/sb.tsv" \
     || die "can't list files in '$SANDBOX' (is it running? sbx ls)"
 
   plan="$tmp/plan.tsv"
@@ -92,10 +96,54 @@ agent_sync() {
     log "pulled $n_pull, pushed $n_push file(s) ($SANDBOX)."
     if [ "$n_pull" -gt 0 ]; then log "host repo changed — review with: git -C $BASE_DIR diff   (then commit)"; fi
   fi
+  agent_mcp_sync "$tmp" || nfail=1
   if [ "$nfail" = 1 ]; then
     warn "conflicts were skipped (see above): resolve by hand (e.g. edit one side, then re-run), or run push/pull with --force."
     return 2
   fi
+}
+
+# MCP servers (user scope): ~/.claude.json "mcpServers" in the sandbox <-> claude/mcp-servers.json in the repo.
+# Only that one key is ever touched (the rest of ~/.claude.json is Claude Code's own state). Pushes go through
+# `claude mcp add-json --scope user` (the official writer; safe while Claude runs). Entries have no dates, so a
+# differing entry is a conflict unless --force. ${HOME} in the repo file is expanded per sandbox. Entries with
+# literal secrets are never copied into the repo. $1 = tmp dir. Returns 2 if there were conflicts.
+agent_mcp_sync() {
+  local tmp="$1" mf="$BASE_DIR/claude/mcp-servers.json" act name why rc=0 home n_push=0 n_pull=0
+  [ -f "$mf" ] && cp "$mf" "$tmp/mcp-host.json" || echo '{}' > "$tmp/mcp-host.json"
+  sbx exec -i "$SANDBOX" python3 - mcp-get < "$PY" > "$tmp/mcp-sb.json" 2>/dev/null || { warn "can't read MCP servers from '$SANDBOX' — MCP sync skipped"; return 0; }
+  local pargs=(mcp-plan --host "$tmp/mcp-host.json" --sandbox "$tmp/mcp-sb.json" --mode "$MODE" --repo "$BASE_DIR")
+  if [ "$FORCE" = 1 ]; then pargs+=(--force); fi
+  python3 -I "$PY" "${pargs[@]}" > "$tmp/mcp-plan.tsv"
+
+  while IFS=$'\t' read -r act name why; do
+    case "$act" in same|ignore) continue ;; esac
+    printf '  %-8s mcp:%s%s\n' "$act" "$name" "${why:+  ($why)}"
+    case "$act" in conflict) rc=2 ;; push) n_push=$((n_push+1)) ;; pull) n_pull=$((n_pull+1)) ;; esac
+  done < "$tmp/mcp-plan.tsv"
+  if [ "$DRY" = 1 ] || [ $((n_push + n_pull)) = 0 ]; then return $rc; fi
+
+  # pull: write the new/changed servers into the repo file
+  local pulls; pulls="$(awk -F'\t' '$1=="pull"{print $2}' "$tmp/mcp-plan.tsv" | paste -sd, -)"
+  if [ -n "$pulls" ]; then
+    python3 -I "$PY" mcp-apply-pull --repo-file "$mf" --sandbox "$tmp/mcp-sb.json" --names "$pulls"
+    log "MCP servers added to claude/mcp-servers.json: $pulls — review and commit."
+  fi
+  # push: (re)register via the claude CLI inside the sandbox
+  local pushes; pushes="$(awk -F'\t' '$1=="push"{print $2}' "$tmp/mcp-plan.tsv" | paste -sd, -)"
+  if [ -n "$pushes" ]; then
+    home="$(sbx exec "$SANDBOX" bash -c 'printf %s "$HOME"')"
+    python3 -I "$PY" mcp-emit --host "$tmp/mcp-host.json" --names "$pushes" --home "$home" > "$tmp/mcp-emit.tsv"
+    while IFS=$'\t' read -r name why; do   # why = the JSON here
+      sbx exec "$SANDBOX" bash -c '
+        command -v claude >/dev/null 2>&1 || { echo "claude CLI not found" >&2; exit 1; }
+        claude mcp remove --scope user "$1" >/dev/null 2>&1 || true
+        claude mcp add-json --scope user "$1" "$2" >/dev/null' _ "$name" "$why" \
+        && log "MCP server '$name' registered in '$SANDBOX' (user scope)" \
+        || warn "could not register MCP server '$name' in '$SANDBOX'"
+    done < "$tmp/mcp-emit.tsv"
+  fi
+  return $rc
 }
 
 agent_print_plan() {
@@ -109,7 +157,7 @@ agent_print_plan() {
 }
 
 # Remote prelude: maps a ~/.claude-layout path to its real place in the sandbox. $1 of the remote shell = project dir.
-REMOTE_PRE='P="$1"; sbp() { case "$1" in skills/*) printf "%s/.claude/%s" "$P" "$1";; *) printf "%s/.claude/%s" "$HOME" "$1";; esac; };'
+REMOTE_PRE='P="$1"; sbp() { case "$1" in skills/*) printf "%s/.claude/%s" "$P" "$1";; bin/*) printf "%s/.local/%s" "$HOME" "$1";; *) printf "%s/.claude/%s" "$HOME" "$1";; esac; };'
 
 agent_apply_pull() {   # $1 tmp, $2 timestamp: sandbox -> host
   local tmp="$1" ts="$2" rel hp

@@ -5,6 +5,10 @@
 #
 # Usage: scripts/sync-agent-files.sh [--dry-run] [--force] <sandbox-name>
 #
+# MCP servers are synced too: claude/mcp-servers.json <-> the sandbox's user-scope `mcpServers` (only that key of
+# ~/.claude.json). New sandbox-only servers are pulled into the repo file (skipped if they hold literal secrets);
+# a differing entry is a conflict (no per-entry dates) unless --force. Never deletes.
+#
 # Same date but different content = conflict: skipped and listed, exit status 2 (--force: host wins).
 # A host file with uncommitted git changes is never overwritten by a pull (reported as a conflict).
 # Nothing is deleted; overwritten files are backed up (host: workspace/.agent-backup/<ts>/,

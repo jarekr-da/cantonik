@@ -4,6 +4,8 @@
 # agents/ -> ~/.claude/agents, skills/ -> <clone>/.claude/skills (~/.claude/skills is a read-only mount in
 # sandboxes; clone dir = workspace/<sandbox>, override with AGENT_PROJECT_DIR).
 #
+# Also registers the MCP servers listed in claude/mcp-servers.json (user scope; see sync-agent-files.sh).
+#
 # Usage: scripts/push-agent-files.sh [--dry-run] [--force] <sandbox-name>
 #
 # A file is copied only if its content differs and the host copy is NEWER than the sandbox copy

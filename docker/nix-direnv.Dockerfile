@@ -80,23 +80,35 @@ BASH
 # entrypoint: start the daemon once (best-effort, via passwordless sudo) then exec the real command.
 RUN <<'BASH'
 set -euo pipefail
+# `nix-daemon-ensure` starts the daemon (idempotent, best-effort). It is invoked from TWO places because
+# sbx may not run this image's ENTRYPOINT (observed: a fresh --clone sandbox came up with no daemon):
+# the entrypoint wrapper below, and /etc/sandbox-persistent.sh (sourced before every agent Bash command;
+# cheap pgrep guard, output fully detached so it can't hang the tool).
+cat > /usr/local/bin/nix-daemon-ensure <<'EOF'
+#!/usr/bin/env bash
+# Runs as `agent`, so the daemon (root) is started via passwordless sudo — and the log redirect must be
+# done BY root (an agent-performed `>` onto a root-owned file fails), hence it lives inside `bash -c`.
+#
+# Guard on a LIVE daemon PROCESS, not the socket FILE. A `sbx stop`+resume or a daemon crash leaves the
+# socket file behind while the process is gone; gating on `[ -S socket ]` would skip the restart and leave
+# a *stale* socket, so every nix command fails with "opening a connection to remote store 'daemon'
+# previously failed". Check for a running nix-daemon and clear any stale socket before (re)starting.
+D=/nix/var/nix/profiles/default/bin/nix-daemon
+[ -x "$D" ] || exit 0
+pgrep -x nix-daemon >/dev/null 2>&1 && exit 0
+sudo -n bash -c "rm -f /nix/var/nix/daemon-socket/socket; setsid nohup $D >>/var/log/nix-daemon.log 2>&1 </dev/null &" || exit 0
+for _ in $(seq 1 30); do [ -S /nix/var/nix/daemon-socket/socket ] && exit 0; sleep 0.5; done
+EOF
+chmod +x /usr/local/bin/nix-daemon-ensure
 cat > /usr/local/bin/nix-daemon-entrypoint <<'EOF'
 #!/usr/bin/env bash
-# Start the multi-user nix daemon once, then hand off to the real command. This runs as `agent`, so
-# the daemon (root) is started via passwordless sudo — and the log redirect must be done BY root
-# (an agent-performed `>` onto a root-owned file fails), hence the redirect lives inside `bash -c`.
-#
-# Guard on a LIVE daemon PROCESS, not the socket FILE. A `sbx stop`+resume (docker start re-runs this
-# entrypoint) or a daemon crash leaves the socket file behind in the writable layer while the process
-# is gone; gating on `[ -S socket ]` would then skip the restart and leave a *stale* socket, so every
-# nix command fails with "opening a connection to remote store 'daemon' previously failed". Check for
-# a running nix-daemon and clear any stale socket before (re)starting.
-if [ -x /nix/var/nix/profiles/default/bin/nix-daemon ] && ! pgrep -x nix-daemon >/dev/null 2>&1; then
-  sudo -n bash -c 'rm -f /nix/var/nix/daemon-socket/socket; nohup /nix/var/nix/profiles/default/bin/nix-daemon >>/var/log/nix-daemon.log 2>&1 &' || true
-fi
+# Start the nix daemon once, then hand off to the real command.
+/usr/local/bin/nix-daemon-ensure || true
 exec "$@"
 EOF
 chmod +x /usr/local/bin/nix-daemon-entrypoint
+grep -qsF 'nix-daemon-ensure' /etc/sandbox-persistent.sh || \
+  echo 'pgrep -x nix-daemon >/dev/null 2>&1 || nix-daemon-ensure >/dev/null 2>&1 </dev/null || true' >> /etc/sandbox-persistent.sh
 BASH
 
 # Make the JVM trust the sbx runtime proxy CA. The sandbox proxy MITMs ALL HTTPS with a per-sandbox

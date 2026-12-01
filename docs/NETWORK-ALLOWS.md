@@ -37,4 +37,6 @@ resolves nixpkgs through the GitHub API; unauthenticated, the Nix install step f
 | Domain | Why |
 |--------|-----|
 | `europe-docker.pkg.dev` | `dpm` fetches Daml packages (`DPM_REGISTRY` in canton's `.envrc`); needed if a task invokes dpm |
+| `github.com`, `release-assets.githubusercontent.com` | coursier launcher download (`canton-metals-setup`, Metals MCP) |
+| `repo1.maven.org` | Metals / Bloop / sbt-bloop artifacts via coursier |
 | `www.canton.io` | Canton open-source release tarball, if a task downloads it |

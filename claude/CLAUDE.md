@@ -10,20 +10,23 @@ and no project CLAUDE.md is present. It targets the OSS repo
 ```bash
 direnv allow                                        # approves .envrc — required on every fresh clone
 direnv exec . bash -c \
-  'set -o pipefail; export SBT_OPTS="-Xmx8G -Djavax.net.ssl.trustStore=$HOME/.config/canton/truststore.jks -Djavax.net.ssl.trustStorePassword=changeit"; mkdir -p .build-logs; stdbuf -oL -eL sbt --client compile 2>&1 | tee .build-logs/compile.log'
+  'set -o pipefail; export SBT_OPTS="-Xmx8G -Djavax.net.ssl.trustStore=$(jvm-trust-proxy-ca) -Djavax.net.ssl.trustStorePassword=changeit"; mkdir -p .build-logs; stdbuf -oL -eL sbt --client compile 2>&1 | tee .build-logs/compile.log'
 ```
 
 Use this same `SBT_OPTS` (heap + truststore) for **every** sbt invocation below, not just compile.
 
 ### Sandbox prerequisites (check before the first build)
 
-1. **nix daemon must be running.** If `[ -S /nix/var/nix/daemon-socket/socket ]` fails, direnv errors
-   with `opening lock file "/nix/var/nix/db/big-lock": Permission denied` and the toolchain is missing.
-   Start it: `sudo -n sh -c 'nohup /nix/var/nix/profiles/default/bin/nix-daemon >/tmp/nix-daemon.log 2>&1 &'`
+1. **nix daemon must be running** (the template starts it at boot and from each shell via `nix-daemon-ensure`).
+   If `[ -S /nix/var/nix/daemon-socket/socket ]` fails, direnv errors with
+   `opening lock file "/nix/var/nix/db/big-lock": Permission denied` and the toolchain is missing.
+   Run `nix-daemon-ensure`; on an older image start it by hand:
+   `sudo -n sh -c 'nohup /nix/var/nix/profiles/default/bin/nix-daemon >/tmp/nix-daemon.log 2>&1 &'`
 2. **JVM must trust the sandbox proxy CA.** HTTPS goes through `gateway.docker.internal:3128`, which
    re-signs TLS with a "Docker Sandboxes Proxy CA" (`/usr/local/share/ca-certificates/proxy-ca.crt`).
    The nix JDK's own `cacerts` lacks it, so sbt downloads (e.g. `ThisBuild / z3Install`) fail with
-   `PKIX path building failed`. If `~/.config/canton/truststore.jks` is missing, create it:
+   `PKIX path building failed`. `jvm-trust-proxy-ca` (see below) builds the truststore. If that helper is
+   missing (old image), build one by hand and use its path instead of `$(jvm-trust-proxy-ca)`:
    ```bash
    direnv exec . bash -c 'JH=$(dirname $(dirname $(readlink -f $(which java)))); mkdir -p ~/.config/canton;
      cp $JH/lib/security/cacerts ~/.config/canton/truststore.jks; chmod u+w ~/.config/canton/truststore.jks;
@@ -57,8 +60,23 @@ JDK 21, python, z3, …) but does **not** set the build-critical vars canton's `
 
 Canton's `.sbtopts` deliberately sets metaspace/stack/code-cache but **not** the heap (`-Xmx`), with a
 comment telling each dev to export it themselves. direnv does **not** set it either. So **always**
-`export SBT_OPTS="-Xmx8G"` (as above) before sbt — without a big heap, sbt OOMs on this codebase.
+`export SBT_OPTS="-Xmx8G -Djavax.net.ssl.trustStore=$(jvm-trust-proxy-ca) -Djavax.net.ssl.trustStorePassword=changeit"` (as above) before sbt — without a big heap, sbt OOMs on this codebase.
 Lower it if the machine has little RAM; raise it (e.g. `-Xmx12G`) for heavy integration tests.
+
+## JVM must trust the sandbox proxy CA — use `jvm-trust-proxy-ca`
+
+The sandbox firewall proxy re-signs all HTTPS with its own CA. curl/nix/node trust it, but the JDK uses its
+own cacerts, so JVM downloads (e.g. the `z3Install` zip, coursier/maven fetches) fail with
+`PKIX path building failed`. The template ships `jvm-trust-proxy-ca`: run **inside the dev shell** (it needs
+the nix JDK's `keytool`), it builds a truststore = JDK cacerts + proxy CA and prints its path. That is what the
+`-Djavax.net.ssl.trustStore=$(jvm-trust-proxy-ca) -Djavax.net.ssl.trustStorePassword=changeit` part of the
+`SBT_OPTS` above does — keep it in every sbt command. Like the heap, it is locked in when the sbt server
+boots; if sbt was started without it, `sbt --client shutdown` and rerun.
+
+## Nix daemon
+
+nix commands (and so `direnv exec .`) need the nix daemon. It should start by itself; if you see
+"cannot connect to socket /nix/var/nix/daemon-socket/socket", run `nix-daemon-ensure` and retry.
 
 ## Common sbt commands
 
@@ -88,7 +106,7 @@ or package, and **run at least one affected test before calling a task done** (a
 enough):
 
 ```bash
-direnv exec . bash -c 'export SBT_OPTS="-Xmx8G"; sbt --client "community-app/testOnly *SimplestPingBftOrderingIntegrationTestH2"'
+direnv exec . bash -c 'export SBT_OPTS="-Xmx8G -Djavax.net.ssl.trustStore=$(jvm-trust-proxy-ca) -Djavax.net.ssl.trustStorePassword=changeit"; sbt --client "community-app/testOnly *SimplestPingBftOrderingIntegrationTestH2"'
 ```
 
 - **Wildcard the class name** — `*<TestClassName>` matches without the full package path, e.g.
@@ -137,7 +155,9 @@ over grep for Scala semantics: `glob-search`/`typed-glob-search` (find a symbol 
 `list-modules`, `compile-file`/`compile-module`, `test`. Pass `module` (a build target from
 `list-modules`, e.g. `ledger-api-core`) to scope a query.
 
-- **Per-clone setup (once, and after build changes such as new modules or dependencies):** run
+- **Per-clone setup** is started in the background by `create-canton.sh` on the host (log:
+  `/tmp/canton-metals-setup.log`; it also installs `cs`/`metals-mcp` on first use). **Run it yourself if it
+  hasn't finished/was skipped, and after build changes such as new modules or dependencies:** run
   `canton-metals-setup` in the repo root (writes gitignored `project/metals.sbt` with sbt-bloop
   2.1.2 and runs `sbt --client bloopInstall`, about 2 min), then reconnect the server via `/mcp`.
   Without `.bloop/` the wrapper exits immediately with that hint.
