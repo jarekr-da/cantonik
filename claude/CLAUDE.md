@@ -183,10 +183,8 @@ headless query you can `lnav -i canton.lnav.json` once.)
 
 ## Git & PRs
 
-Push and open PRs against the upstream **`digital-asset/canton`** remote — not the cantonik wrapper repo. In
-`--clone` mode your commits live in the container until you push, so push early
-(`git push -u origin <branch>` first time). `main` merges are squash-merged with a descriptive
-message; keep the PR title/description useful to reviewers and reference related issues (`closes #42`).
+You must not push and create PRs, unless asked.
+Generally do not commit also unless asked.
 
 ## If nix commands fail
 
@@ -195,9 +193,17 @@ In a template sandbox it starts at boot; logs are at `/tmp/nix-daemon.log` (or `
 
 ## Shared agents & skills (installed by cantonik)
 
-This file, `~/.claude/agents/` and `~/.claude/skills/` are installed into the sandbox by the
-cantonik wrapper repo (`scripts/push-agent-files.sh`), not by the template image.
+The cantonik wrapper repo (`scripts/push-agent-files.sh`), not the template image, installs into
+the sandbox: this file, the agents in `~/.claude/agents/`, and the `canton-review` skill. The skill
+goes into the **project's** `.claude/skills/` (not `~/.claude/skills/`, which only holds
+claude.ai-synced skills under `synced/`). It stays out of `git status` via a `/.claude/` line in
+`.git/info/exclude`, so it is untracked — a fresh clone lacks it until the script runs again.
 
 - Skill `canton-review` — checklist for reviewing a Canton PR or self-reviewing a diff before
   pushing. Use it when asked to review a PR or prepare one for review.
-- Agents `reviewer-canton-agent`, `scala-canton-agent` — Scala-first agents for this repo.
+- Agents `reviewer-canton-agent` (`reviewer-canton.agent.md`) and `scala-canton-agent`
+  (`minimal-canton.agent.md`) — Scala-first agents for this repo.
+
+Other skills in `.claude/skills/` (e.g. `investigate-flaky-test`, `polish-release-notes`) are
+**tracked in the canton repo itself** and arrive with upstream `[main] Update …` sync commits —
+they are not installed by cantonik.
