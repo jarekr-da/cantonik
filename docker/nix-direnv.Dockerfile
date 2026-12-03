@@ -107,8 +107,9 @@ cat > /usr/local/bin/nix-daemon-entrypoint <<'EOF'
 exec "$@"
 EOF
 chmod +x /usr/local/bin/nix-daemon-entrypoint
+# The helper is itself Bash: don't let it source this hook again before starting the daemon.
 grep -qsF 'nix-daemon-ensure' /etc/sandbox-persistent.sh || \
-  echo 'pgrep -x nix-daemon >/dev/null 2>&1 || nix-daemon-ensure >/dev/null 2>&1 </dev/null || true' >> /etc/sandbox-persistent.sh
+  echo 'pgrep -x nix-daemon >/dev/null 2>&1 || BASH_ENV= nix-daemon-ensure >/dev/null 2>&1 </dev/null || true' >> /etc/sandbox-persistent.sh
 BASH
 
 # Make the JVM trust the sbx runtime proxy CA. The sandbox proxy MITMs ALL HTTPS with a per-sandbox

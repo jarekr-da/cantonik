@@ -5,6 +5,24 @@ CANTON_DEFAULT_REPO_URL="https://github.com/digital-asset/canton"
 # Pinned commit baked into the default (OSS) template; full 40-char SHA (git fetch rejects abbreviated).
 CANTON_DEFAULT_REF="3694e3fb1cbb003008975ad4084381003e6e1af9"
 
+# Print the HTTPS equivalent of a host clone's origin, without copying credentials into the sandbox.
+canton_https_origin() {
+  local host path
+  case "$1" in
+    http://*|https://*)
+      [[ $1 =~ ^https?://([^/@]+@)?([[:alnum:].-]+(:[0-9]+)?)/([[:alnum:]_./-]+)$ ]] || return 1
+      host=${BASH_REMATCH[2]}; path=${BASH_REMATCH[4]} ;;
+    ssh://*)
+      [[ $1 =~ ^ssh://([^/@]+@)?([[:alnum:].-]+)(:[0-9]+)?/([[:alnum:]_./-]+)$ ]] || return 1
+      host=${BASH_REMATCH[2]}; path=${BASH_REMATCH[4]} ;;
+    *://*) return 1 ;;
+    *)
+      [[ $1 =~ ^([^/@:]+@)?([[:alnum:].-]+):([[:alnum:]_./-]+)$ ]] || return 1
+      host=${BASH_REMATCH[2]}; path=${BASH_REMATCH[3]} ;;
+  esac
+  printf 'https://%s/%s\n' "$host" "$path"
+}
+
 # canton_repo_path <url> -> "owner/repo" (lowercase, no .git), for https://, ssh:// and git@host:o/r forms.
 canton_repo_path() {
   local u="${1%/}" p repo rest owner
