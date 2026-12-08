@@ -5,15 +5,26 @@
 # Callers set FORCE (0/1) and BRANCH_OVERRIDE ("" = smart: the branch checked out in the sandbox),
 # optionally LOG_TAG, and call:  sync_one <host-checkout-dir> [<sandbox-name>]
 # (sandbox name defaults to the directory's basename). Fast-forward only; any problem -> die.
+# Exception: if the host tip is in the sandbox branch's reflog (the sandbox amended/rebased/reset a commit the
+# host already pulled), the host is reset to the sandbox tip without --force; the old tip is printed.
 
 log()  { printf '\033[1;32m[%s]\033[0m %s\n' "${LOG_TAG:-pull-from-sandbox}" "$*"; }
 warn() { printf '\033[1;33m[%s]\033[0m WARNING: %s\n' "${LOG_TAG:-pull-from-sandbox}" "$*" >&2; }
 die()  { printf '\033[1;31m[%s]\033[0m ERROR: %s\n' "${LOG_TAG:-pull-from-sandbox}" "$*" >&2; exit 1; }
 
-sandbox_exists() { sbx ls 2>/dev/null | awk 'NR>1 {print $1}' | grep -qxF "$1"; }
+sandbox_exists() { sbx ls 2>/dev/null | awk -v n="$1" 'NR>1 && $1==n {f=1} END {exit !f}'; }
+
+# sandbox_rewrote <sandbox> <dir> <branch> <host-tip> — true if <host-tip> appears in the sandbox's reflog
+# for <branch>, i.e. it was an earlier sandbox tip that was later amended/rebased/reset away.
+sandbox_rewrote() {
+  local reflog
+  # Captured first: piping into `grep -q` under pipefail can fail on SIGPIPE when grep exits early.
+  reflog="$(sbx exec "$1" git -C "$2" reflog show --format=%H "refs/heads/$3" -- 2>/dev/null)" || return 1
+  grep -qxF "$4" <<<"$reflog"
+}
 
 sync_one() {
-  local dir="$1" sb remote branch new old cur
+  local dir="$1" sb remote branch new old cur what why pushed
   sb="${2:-$(basename "$dir")}"; remote="sandbox-$sb"
   log "== $sb"
 
@@ -59,11 +70,21 @@ sync_one() {
     else
       what="host '$branch' and the sandbox have DIVERGED"
     fi
-    [ "$FORCE" = 1 ] || die "$what — nothing changed. Inspect: git -C $dir log --oneline --graph $branch $remote/$branch ; or re-run with --force to reset host '$branch' to the sandbox."
-    warn "$what — --force: resetting host '$branch' to the sandbox tip. Previous tip: $old (recover: git -C $dir branch backup-$branch $old)"
+    if sandbox_rewrote "$sb" "$dir" "$branch" "$old"; then
+      # The host tip was once the sandbox's own tip, so the host holds nothing the sandbox didn't have.
+      why="$what because the sandbox rewrote '$branch' (amend/rebase/reset) after the host last pulled it"
+    elif [ "$FORCE" = 1 ]; then
+      why="$what — --force"
+    else
+      die "$what — nothing changed. Inspect: git -C $dir log --oneline --graph $branch $remote/$branch ; or re-run with --force to reset host '$branch' to the sandbox."
+    fi
+    if [ "$cur" = "$branch" ] && [ -n "$(git -C "$dir" status --porcelain --untracked-files=no)" ]; then
+      die "$why, but '$branch' is checked out in $dir with uncommitted changes — nothing changed; commit/stash first, then re-run"
+    fi
+    warn "$why: resetting host '$branch' to the sandbox tip. Previous tip: $old (recover: git -C $dir branch backup-$branch $old)"
+    pushed="$(git -C "$dir" for-each-ref --contains "$old" --format='%(refname:lstrip=2)' refs/remotes | grep -v -e "^sandbox-" -e "/HEAD$" || true)"
+    [ -z "$pushed" ] || warn "the previous tip is already on: $(echo $pushed) — pushing the new '$branch' there needs --force-with-lease"
     if [ "$cur" = "$branch" ]; then
-      [ -z "$(git -C "$dir" status --porcelain --untracked-files=no)" ] \
-        || die "'$branch' is checked out in $dir with uncommitted changes — commit/stash first (--force does not override this)"
       git -C "$dir" reset -q --hard "$new"
     else
       git -C "$dir" update-ref "refs/heads/$branch" "$new" "$old"

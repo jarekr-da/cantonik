@@ -13,7 +13,8 @@
 #   --branch        branch to pull. Default ("smart"): the branch checked out inside the sandbox now.
 #   --force         override a branch discrepancy (host branch diverged from / ahead of the sandbox):
 #                   resets the host branch to the sandbox tip and prints the old tip for recovery.
-#                   Never overrides a dirty host working tree.
+#                   Never overrides a dirty host working tree. Not needed when the sandbox only rewrote
+#                   (amend/rebase/reset) a commit the host already pulled: that resets automatically.
 #
 # The host branch is merged with --ff-only when it is checked out here (tree must be clean), otherwise
 # only the branch ref moves. Uncommitted work in the sandbox is reported, not synced.

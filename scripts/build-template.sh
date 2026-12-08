@@ -8,6 +8,8 @@
 #
 # Another Canton repo (e.g. the closed-source one):
 #   CANTON_REPO_URL=https://github.com/<owner>/<repo> scripts/build-template.sh canton
+#   CANTON_REPO_URL=git@github.com:<owner>/<repo>.git scripts/build-template.sh canton   # SSH form works too
+#   - SSH URLs: the host-side ls-remote uses your SSH keys; the build itself clones the HTTPS equivalent
 #   - the template is named canton-ready-<owner>-<repo> (the OSS one stays canton-ready); override with TEMPLATE
 #   - CANTON_REF defaults to that repo's HEAD (git ls-remote), not the pinned OSS commit
 #   - private repos: the token (GIT_TOKEN, else `gh auth token`) goes to the build as a BuildKit
@@ -38,6 +40,9 @@ BASE_TAG="${BASE_TAG:-nix-direnv-sandbox:latest}"
 CANTON_REPO_URL="${CANTON_REPO_URL:-$CANTON_DEFAULT_REPO_URL}"
 TEMPLATE="${TEMPLATE:-$(canton_template_for_url "$CANTON_REPO_URL")}"
 CANTON_TAG="${CANTON_TAG:-$TEMPLATE:latest}"
+# The build container has no SSH keys, so it always clones over HTTPS (token auth), even for an SSH URL.
+CANTON_BUILD_URL="$(canton_https_origin "$CANTON_REPO_URL")" \
+  || { echo "build-template: can't derive an HTTPS URL from CANTON_REPO_URL='$CANTON_REPO_URL'" >&2; exit 1; }
 
 # The docker driver can't do --output type=oci; a docker-container builder can, but it can't see the
 # host daemon's image store, so the base is exposed through a short-lived local registry.
@@ -162,7 +167,7 @@ case "$TARGET" in
     log "template '$TEMPLATE' from $CANTON_REPO_URL @ $CANTON_REF$([ -n "$GIT_TOKEN" ] && echo ' (authenticated, token passed as a build secret)')"
     SECRET_ARGS=(); [ -n "$GIT_TOKEN" ] && SECRET_ARGS=(--secret id=git_token,env=GIT_TOKEN)
     oci_build_from_base "$HERE/docker/canton-ready.Dockerfile" "$CANTON_TAG" "$OUT_DIR/$OUTFILE" \
-      --build-arg CANTON_REPO="$CANTON_REPO_URL" --build-arg CANTON_REF="$CANTON_REF" \
+      --build-arg CANTON_REPO="$CANTON_BUILD_URL" --build-arg CANTON_REF="$CANTON_REF" \
       ${SECRET_ARGS[@]+"${SECRET_ARGS[@]}"}
     ;;
   *) echo "unknown target '$TARGET' (use: base | canton)" >&2; exit 2 ;;

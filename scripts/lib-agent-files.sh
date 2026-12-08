@@ -13,7 +13,9 @@
 # bin/<name> <-> ~/.local/bin/<name> (only the names present in claude/bin, e.g. the Metals MCP launchers).
 # agents/** <-> ~/.claude/agents/**. skills/** <-> <clone>/.claude/skills/** (NOT ~/.claude/skills: in a sandbox
 # that is a read-only host mount); the clone dir is workspace/<sandbox> (override: AGENT_PROJECT_DIR) and
-# .claude/ is added to its .git/info/exclude.
+# .claude/ is added to its .git/info/exclude. Skill files that the project repo itself tracks (canton ships a few)
+# are left alone in both directions, even with --force: pushing would modify tracked files of the clone, pulling
+# would copy project files into this repo.
 
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_DIR="$(cd "$LIB_DIR/.." && pwd)"
@@ -76,6 +78,17 @@ agent_sync() {
 
   if [ "$SKILLS_OK" = 0 ]; then
     awk -F'\t' -v OFS='\t' '$2 ~ /^skills\// && ($1=="push"||$1=="pull") {$1="skip"; $3="project dir not found in sandbox"} {print}' "$plan" > "$plan.new" && mv "$plan.new" "$plan"
+  fi
+
+  # Skills the project repo itself tracks (canton ships some under .claude/skills) belong to the project, in both
+  # directions: pushing over them dirties the clone (.git/info/exclude can't hide tracked files, and `git rebase`
+  # then refuses to run); pulling them would copy project (possibly closed-source) files into this repo.
+  if [ "$SKILLS_OK" = 1 ]; then
+    sbx exec "$SANDBOX" git -C "$PROJ" -c core.quotepath=off ls-files -- .claude/skills 2>/dev/null | sed 's#^\.claude/##' > "$tmp/tracked.list" || true
+    # -s: with an empty first file awk's NR==FNR would also match the plan's lines.
+    if [ -s "$tmp/tracked.list" ]; then
+      awk -F'\t' -v OFS='\t' 'NR==FNR {t[$0]=1; next} ($1=="push"||$1=="pull"||$1=="conflict"||$1=="skip") && ($2 in t) {$1="skip"; $3="tracked by the project repo, left alone"} {print}' "$tmp/tracked.list" "$plan" > "$plan.new" && mv "$plan.new" "$plan"
+    fi
   fi
 
   agent_print_plan "$plan"

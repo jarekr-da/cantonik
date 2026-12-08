@@ -13,6 +13,9 @@
 #   --force       override a branch discrepancy: host branch diverged from, or ahead of, the sandbox.
 #                 The host branch is reset to the sandbox tip and the old tip is printed for recovery.
 #                 It never overrides a dirty host working tree.
+#                 Not needed when the sandbox merely rewrote (amend/rebase/reset) a commit the host had
+#                 already pulled — i.e. the host tip is in the sandbox branch's reflog: that resets
+#                 automatically, printing the old tip (and warning if it was already pushed somewhere).
 #
 # How the host branch is updated (the host checkout's current branch is never switched):
 #   - branch is checked out on the host: `git merge --ff-only` (tree must be clean)
